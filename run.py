@@ -9,7 +9,9 @@ repository, and then starts both services.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
+import http.server
 import json
 import os
 import re
@@ -32,7 +34,11 @@ AI_REQUIREMENTS = ROOT / "backend" / "ai" / "requirements.txt"
 THIRD_PARTY = ROOT / "third_party"
 BUILD_DIR = ROOT / "backend-build"
 LOG_DIR = ROOT / "log"
+RUNTIME_DATA = ROOT / "runtime-data"
 REQUIREMENTS_STAMP = VENV / ".primebotx-requirements.sha256"
+BUILD_TMP = BUILD_DIR / ".tmp"
+SQLITE_ROOT = THIRD_PARTY / "sqlite"
+SODIUM_ROOT = THIRD_PARTY / "libsodium" / "libsodium"
 
 DEPENDENCIES = (
     {
@@ -106,6 +112,11 @@ def parse_args() -> argparse.Namespace:
         "--rebuild",
         action="store_true",
         help="reconfigure and rebuild the C++ backend",
+    )
+    parser.add_argument(
+        "--frontend-only",
+        action="store_true",
+        help="serve the frontend without building or starting the C++ backend",
     )
     return parser.parse_args()
 
@@ -678,8 +689,36 @@ def find_build_tools() -> tuple[Path, Path]:
     return cmake, ninja
 
 
+def local_native_dependencies(toolchain: Toolchain) -> dict[str, Path]:
+    """Resolve the prebuilt Windows libraries bundled with this repository."""
+    if toolchain.compiler.name.lower() != "cl.exe":
+        return {}
+    dependencies: dict[str, Path] = {}
+    sqlite_header = SQLITE_ROOT / "sqlite3.h"
+    sqlite_library = SQLITE_ROOT / "sqlite3.lib"
+    if sqlite_header.is_file() and sqlite_library.is_file():
+        dependencies["SQLite3_INCLUDE_DIR"] = SQLITE_ROOT
+        dependencies["SQLite3_LIBRARY"] = sqlite_library
+
+    sodium_header = SODIUM_ROOT / "include" / "sodium.h"
+    arch = "x64" if sys.maxsize > 2**32 else "Win32"
+    sodium_library = (
+        SODIUM_ROOT / arch / "Release" / "v143" / "static" / "libsodium.lib"
+    )
+    if sodium_header.is_file() and sodium_library.is_file():
+        dependencies["SODIUM_INCLUDE_DIR"] = SODIUM_ROOT / "include"
+        dependencies["SODIUM_LIBRARY"] = sodium_library
+    return dependencies
+
+
 def build_environment(toolchain: Toolchain) -> dict[str, str]:
     env = {**os.environ, "PYTHONNOUSERSITE": "1"}
+    BUILD_TMP.mkdir(parents=True, exist_ok=True)
+    # MSVC writes debug records through TEMP/TMP. Chinese characters in the
+    # default Windows profile path make c1xx.dll fail when CMake spawns it.
+    env["TEMP"] = str(BUILD_TMP)
+    env["TMP"] = str(BUILD_TMP)
+    env["TMPDIR"] = str(BUILD_TMP)
     prepend = [venv_bin_dir(), *toolchain.path_dirs]
     env["PATH"] = os.pathsep.join(
         [str(path) for path in prepend] + [env.get("PATH", "")]
@@ -712,6 +751,7 @@ def build_config_fingerprint(
             *(str(prefix.resolve()) for prefix in toolchain.prefixes),
             str(cmake.resolve()),
             str(ninja.resolve()),
+            *(str(path.resolve()) for path in local_native_dependencies(toolchain).values()),
             requirements_digest(),
         ]
     )
@@ -721,6 +761,10 @@ def build_config_fingerprint(
 def copy_runtime_dependencies(executable: Path, toolchain: Toolchain) -> None:
     if os.name != "nt":
         return
+    sqlite_dll = SQLITE_ROOT / "sqlite3.dll"
+    copied_sqlite = executable.parent / sqlite_dll.name
+    if sqlite_dll.is_file() and not copied_sqlite.exists():
+        shutil.copy2(sqlite_dll, copied_sqlite)
     objdump = toolchain.compiler.with_name("objdump.exe")
     if not objdump.is_file():
         for prefix in toolchain.prefixes:
@@ -733,6 +777,7 @@ def copy_runtime_dependencies(executable: Path, toolchain: Toolchain) -> None:
     visited: set[Path] = set()
     search_dirs = [
         executable.parent,
+        *(path.parent for path in local_native_dependencies(toolchain).values()),
         *(
             directory
             for prefix in toolchain.prefixes
@@ -803,6 +848,10 @@ def ensure_backend(*, rebuild: bool) -> Path:
     )
 
     if rebuild or not cache.is_file() or configured_fingerprint != fingerprint:
+        dependency_args = [
+            f"-D{name}={path}"
+            for name, path in local_native_dependencies(toolchain).items()
+        ]
         configure = [
             cmake,
             "--fresh",
@@ -817,6 +866,7 @@ def ensure_backend(*, rebuild: bool) -> Path:
             f"-DCMAKE_CXX_COMPILER={toolchain.compiler}",
             f"-DCMAKE_PREFIX_PATH={';'.join(str(prefix) for prefix in toolchain.prefixes)}",
             f"-DPython3_EXECUTABLE={venv_python()}",
+            *dependency_args,
         ]
         run_checked(
             configure,
@@ -911,12 +961,52 @@ def show_log(path: Path) -> None:
         print("\n".join(lines[-20:]))
 
 
+def serve_frontend(port: int, open_browser: bool) -> int:
+    """Serve only the static frontend for environments without the C++ backend."""
+    frontend = ROOT / "frontend"
+    if not frontend.is_dir():
+        raise FileNotFoundError(f"frontend directory not found: {frontend}")
+    handler = functools.partial(
+        http.server.SimpleHTTPRequestHandler,
+        directory=str(frontend),
+    )
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    except OSError as error:
+        print(
+            f"[错误] 无法监听端口 {port}：{error}。"
+            f"可改用：python run.py --frontend-only --port {port + 1}",
+            file=sys.stderr,
+        )
+        return 1
+
+    server.daemon_threads = True
+    page_url = f"http://127.0.0.1:{port}/PrimebotX.html"
+    simulation_url = f"http://127.0.0.1:{port}/Simulation.html"
+    status("就绪", f"前端页面：{page_url}")
+    status("就绪", f"官方模型验收页：{simulation_url}")
+    print("当前为纯前端模式；登录、AI 对话和后端 API 不可用。")
+    print("按 Ctrl+C 停止本地网页服务。")
+    if open_browser:
+        webbrowser.open(page_url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print()
+        status("停止", "本地网页服务已停止")
+    finally:
+        server.server_close()
+    return 0
+
+
 def main() -> int:
     args = parse_args()
     if not 1 <= args.port <= 65535 or not 1 <= args.ai_port <= 65535:
         raise ValueError("ports must be between 1 and 65535")
     if args.port == args.ai_port:
         raise ValueError("--port and --ai-port must be different")
+    if args.frontend_only:
+        return serve_frontend(args.port, not args.no_browser)
 
     try:
         if running_in_wsl():
@@ -936,7 +1026,9 @@ def main() -> int:
 
     ai_script = ROOT / "backend" / "ai" / "deepseek_bridge.py"
     frontend = ROOT / "frontend"
-    database = ROOT / "data" / "primebotx.db"
+    # Keep runtime state in a directory created by the current process. The
+    # legacy data directory can retain restrictive ACLs from older sandboxes.
+    database = RUNTIME_DATA / "primebotx.db"
     if not ai_script.is_file():
         raise FileNotFoundError(f"AI service not found: {ai_script}")
     if not frontend.is_dir():

@@ -202,6 +202,7 @@
   stroke-linejoin:round;
 }
 .pose-reset-trigger:focus-visible{outline:2px solid var(--theme-dark); outline-offset:3px}
+.sim-entry-trigger{text-decoration:none}
 
 /* 填色统一走圆钮共用的一层：底色不是淡入，是从圆心涨满整个圆，
    抬手再缩回去；按下时 --press 由 js/press.js 逐帧写，底片按

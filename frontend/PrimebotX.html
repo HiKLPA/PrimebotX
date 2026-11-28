@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="css/chat.css?v=148">
   <!-- 旧的 Q1 管理联调浮层样式已随硬件连接一并移除 -->
   <link rel="stylesheet" href="css/robot.css?v=4">
-<link rel="stylesheet" href="css/viewtool.css?v=36">
+<link rel="stylesheet" href="css/viewtool.css?v=37">
 <link rel="stylesheet" href="css/auth.css?v=27">
 <link rel="stylesheet" href="css/mobile.css?v=4">
 </head>
@@ -56,7 +56,7 @@
          高 48 全部沿用 .group，里面的按钮 40 与导航胶囊同高。
          立体磁吸也一并复用：js/magnet.js 的配置按 .group 抓，
          这条托盘不用另写一行就会跟着光标翻 -->
-    <div class="group group--view" role="group" aria-label="视角">
+    <div class="group group--view" role="group" aria-label="视角与仿真">
       <!-- 视角条：收起是 40 的圆，点开后右缘钉住、只有宽度 40 → 184，
            横着长成一条胶囊，左起依次是水平切换、俯仰切换、复位视角。
            结构与账号胶囊同族 —— 外层挂 is-open 与
@@ -78,6 +78,16 @@
           <path d="M3 3v5h5"/>
         </svg>
       </button>
+      <a class="pose-reset-trigger sim-entry-trigger" href="Simulation.html"
+         aria-label="打开 Q1 官方模型验收页">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="5" r="2"/>
+          <circle cx="12" cy="19" r="2"/>
+          <circle cx="5" cy="12" r="2"/>
+          <circle cx="19" cy="12" r="2"/>
+          <path d="M12 7v10M7 12h10"/>
+        </svg>
+      </a>
     </div>
 
     <div class="user is-guest" id="account">

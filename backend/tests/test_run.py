@@ -64,5 +64,19 @@ class BootstrapDependencyTest(unittest.TestCase):
             self.assertFalse(source.exists())
 
 
+class BuildEnvironmentTest(unittest.TestCase):
+    def test_uses_project_temp_directory_for_msvc(self):
+        toolchain = run.Toolchain(
+            compiler=Path("C:/VisualStudio/VC/Tools/MSVC/bin/Hostx64/x64/cl.exe"),
+            prefixes=(),
+        )
+        with patch.object(run, "venv_bin_dir", return_value=Path("C:/venv/Scripts")):
+            env = run.build_environment(toolchain)
+
+        self.assertEqual(Path(env["TEMP"]), run.BUILD_TMP)
+        self.assertEqual(Path(env["TMP"]), run.BUILD_TMP)
+        self.assertEqual(Path(env["TMPDIR"]), run.BUILD_TMP)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Q1 Official Model · PrimebotX</title>
+  <link rel="stylesheet" href="css/simulation.css?v=1">
+</head>
+<body>
+  <header class="sim-topbar">
+    <a class="sim-brand" href="PrimebotX.html" aria-label="返回 PrimebotX">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M8 8h16v16H8zM8 13h16M13 8v16"/>
+      </svg>
+      <span>PrimebotX</span>
+    </a>
+    <div class="sim-topbar__titles">
+      <strong>Q1 Official Model</strong>
+      <span>URDF 验收台</span>
+    </div>
+    <div class="sim-badges" aria-label="模型信息">
+      <span>Q1 v3</span>
+      <span>22 active joints</span>
+      <span class="sim-status" data-model-status role="status">正在加载</span>
+    </div>
+  </header>
+
+  <main class="sim-layout">
+    <aside class="sim-panel sim-panel--joints" aria-labelledby="joints-title">
+      <div class="sim-panel__head">
+        <div>
+          <p class="sim-kicker">Kinematic contract</p>
+          <h1 id="joints-title">关节限位</h1>
+        </div>
+        <button class="sim-icon-button" type="button" data-reset-pose title="恢复官方默认站姿" aria-label="恢复官方默认站姿">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 12a8 8 0 1 0 2.35-5.65L4 8.7M4 4v4.7h4.7"/>
+          </svg>
+        </button>
+      </div>
+      <p class="sim-panel__note">角度单位 rad。拖动滑杆只改变当前手动姿态，不会修改动作原始参数，也不会发送到机器人。</p>
+      <div class="joint-groups" data-joint-groups></div>
+      <section class="fixed-joints" aria-labelledby="fixed-title">
+        <h2 id="fixed-title">固定连接</h2>
+        <div data-fixed-joints></div>
+      </section>
+    </aside>
+
+    <section class="sim-stage" aria-label="官方 Q1 三维模型">
+      <canvas data-sim-canvas></canvas>
+      <div class="sim-loading" data-loading>
+        <span class="sim-loading__ring" aria-hidden="true"></span>
+        <strong>正在解析官方 URDF 模型</strong>
+        <span>首次加载约 40 MB</span>
+      </div>
+      <div class="sim-error" data-error hidden role="alert"></div>
+      <div class="sim-stage__grid" aria-hidden="true"></div>
+      <div class="sim-stage__label">
+        <span>OFFICIAL STL GEOMETRY</span>
+        <strong>未连接仿真器或真机</strong>
+      </div>
+      <div class="base-hud" data-base-hud>
+        <span>BASE 轨迹</span>
+        <b>side <output data-base-side>0.000 m</output></b>
+        <b>yaw <output data-base-yaw>0.0°</output></b>
+      </div>
+      <div class="joint-drag-hud" data-joint-drag-hud hidden>
+        <span data-drag-group>关节拖动</span>
+        <strong data-drag-name>选择机器人部位</strong>
+        <output data-drag-angle>0.000 rad</output>
+        <em data-drag-safety>安全范围内</em>
+      </div>
+      <div class="sim-stage__tools" role="group" aria-label="视角控制">
+        <button class="sim-icon-button" type="button" data-reset-view title="复位视角" aria-label="复位视角">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z"/>
+            <circle cx="12" cy="12" r="2.5"/>
+          </svg>
+        </button>
+      </div>
+      <p class="sim-stage__hint">左键拖关节 · 右键拖视角 · 滚轮缩放</p>
+    </section>
+
+    <aside class="sim-panel sim-panel--actions" aria-labelledby="actions-title">
+      <div class="sim-panel__head">
+        <div>
+          <p class="sim-kicker">22-joint library</p>
+          <h1 id="actions-title">动作验收</h1>
+        </div>
+        <button class="sim-stop" type="button" data-stop-motion disabled>停止</button>
+      </div>
+      <div class="motion-progress" aria-live="polite">
+        <div class="motion-progress__copy">
+          <span data-motion-state>官方默认站姿</span>
+          <output data-motion-time>0.00 / 0.00 s</output>
+        </div>
+        <div class="motion-progress__track"><span data-motion-progress></span></div>
+      </div>
+      <p class="sim-panel__note">已移除 <code>bow_thanks</code> 与 <code>happy_steps</code>。带 BASE 的动作会单独显示机身轨迹。</p>
+      <div class="motion-list" data-motion-list></div>
+    </aside>
+  </main>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three/three.module.js",
+      "three/addons/": "./lib/three/addons/"
+    }
+  }
+  </script>
+  <script type="module" src="js/official_sim.js?v=1"></script>
+</body>
+</html>

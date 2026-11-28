@@ -148,7 +148,7 @@ python run.py
 .\backend-build\primebotx_backend.exe `
   --port 8080 `
   --web-root frontend `
-  --db-path data\primebotx.db `
+  --db-path runtime-data\primebotx.db `
   --ai-url http://127.0.0.1:8091
 ```
 
@@ -174,13 +174,24 @@ PORT=8081 bash scripts/run_local.sh
 python run.py --port 8081 --ai-port 8093
 ```
 
+### 只查看前端
+
+不需要登录、AI 对话或后端 API 时，可以跳过 C++ 后端：
+
+```powershell
+python run.py --frontend-only
+```
+
+打开 <http://127.0.0.1:8080/PrimebotX.html>。官方模型验收页也可直接打开
+<http://127.0.0.1:8080/Simulation.html>。
+
 ### 账号体验页
 
 ```powershell
 .\backend-build\primebotx_backend.exe `
   --port 8080 `
   --web-root frontend `
-  --db-path data\primebotx.db
+  --db-path runtime-data\primebotx.db
 ```
 
 打开 <http://127.0.0.1:8080/ui/experience.html>。
@@ -190,7 +201,8 @@ python run.py --port 8081 --ai-port 8093
 | 现象 | 处理 |
 | --- | --- |
 | 找不到 `primebotx_backend` | 运行 `bash scripts/fetch_deps.sh && bash scripts/build_backend.sh` |
-| 编译提示缺少 SQLite3 或 sodium | 安装对应开发库后重新构建后端 |
+| 编译提示缺少 SQLite3 或 sodium | 确认 `third_party/sqlite` 与 `third_party/libsodium` 完整，然后运行 `python run.py --rebuild` |
+| 暂时无法编译 C++ 后端 | 运行 `python run.py --frontend-only` 查看前端和官方模型验收页 |
 | 页面显示但 AI 对话不可用 | 使用 `python run.py` 启动会自动连接本地 AI 服务；随后检查 `.env` 或页面中的模型配置 |
 | 登录接口不可用 | 确认页面从 `http://127.0.0.1:8080` 打开，且后端正在运行 |
 | 3D 模型没有显示 | 确认完整保留了 `frontend/model/` 与 `frontend/lib/three/` |
@@ -210,6 +222,8 @@ python run.py --port 8081 --ai-port 8093
 ## 设计边界
 
 - 首页机器人是浏览器端实时的 3D 动画展示，不连接 ROS 2 或真实机器人设备。
+- 顶栏的 Simulation 入口打开独立 Q1 官方模型验收页：使用官方 URDF/STL、22 个活动关节和 15 个兼容动作，仅做浏览器内模型与限位验收，不连接物理仿真器或真机。
+- 验收页左键拖动机器人部位调整对应关节，右键拖动旋转视角；左栏滑杆只修改临时手动姿态，不写回动作定义。拖动值受官方限位约束，并用肢体胶囊自碰撞和地面检测停在最后一个安全姿态。
 - 后端默认只监听 `127.0.0.1`；公网部署需要 HTTPS、反向代理和部署侧安全配置。
 - AI 只返回文本和本地白名单中的动作 ID，动作最终由浏览器校验并播放。
 - 对话最多依次执行四个动作，并支持通过文字或界面停止。

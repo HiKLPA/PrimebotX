@@ -21,6 +21,7 @@ node_modules/
 # Build outputs, whether built inside this repository or copied from workspace
 build/
 backend-build/
+runtime-data/
 backend-build-*/
 install/
 log/
