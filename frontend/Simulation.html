@@ -16,12 +16,19 @@
       <span>PrimebotX</span>
     </a>
     <div class="sim-topbar__titles">
-      <strong>Q1 Official Model</strong>
-      <span>URDF 验收台</span>
+      <strong data-model-title>Q1 Official Model</strong>
+      <span data-model-subtitle>URDF 验收台</span>
     </div>
     <div class="sim-badges" aria-label="模型信息">
-      <span>Q1 v3</span>
-      <span>22 active joints</span>
+      <label class="model-picker">
+        <span>Model</span>
+        <select data-model-picker aria-label="切换机器人模型">
+          <option value="q1">Q1</option>
+          <option value="t1">T1</option>
+        </select>
+      </label>
+      <span data-model-version>Q1 v3</span>
+      <span data-joint-count>22 active joints</span>
       <span class="sim-status" data-model-status role="status">正在加载</span>
     </div>
   </header>
@@ -52,13 +59,20 @@
       <div class="sim-loading" data-loading>
         <span class="sim-loading__ring" aria-hidden="true"></span>
         <strong>正在解析官方 URDF 模型</strong>
-        <span>首次加载约 40 MB</span>
+        <span data-loading-detail>Q1 约 40 MB · T1 约 67 MB</span>
       </div>
       <div class="sim-error" data-error hidden role="alert"></div>
       <div class="sim-stage__grid" aria-hidden="true"></div>
       <div class="sim-stage__label">
-        <span>OFFICIAL STL GEOMETRY</span>
+        <span data-model-stage-name>Q1 · OFFICIAL STL GEOMETRY</span>
         <strong>未连接仿真器或真机</strong>
+      </div>
+      <div class="stability-hud" data-stability-hud hidden>
+        <span>准静态稳定性</span>
+        <strong data-stability-state>检测中</strong>
+        <b>足端接触 <output data-contact-count>0</output></b>
+        <b>稳定裕量 <output data-stability-margin>--</output></b>
+        <small data-stability-reason>等待模型加载</small>
       </div>
       <div class="base-hud" data-base-hud>
         <span>BASE 轨迹</span>
@@ -85,7 +99,7 @@
     <aside class="sim-panel sim-panel--actions" aria-labelledby="actions-title">
       <div class="sim-panel__head">
         <div>
-          <p class="sim-kicker">22-joint library</p>
+          <p class="sim-kicker">Joint library</p>
           <h1 id="actions-title">动作验收</h1>
         </div>
         <button class="sim-stop" type="button" data-stop-motion disabled>停止</button>
@@ -97,7 +111,7 @@
         </div>
         <div class="motion-progress__track"><span data-motion-progress></span></div>
       </div>
-      <p class="sim-panel__note">已移除 <code>bow_thanks</code> 与 <code>happy_steps</code>。带 BASE 的动作会单独显示机身轨迹。</p>
+      <p class="sim-panel__note" data-motion-note>已移除 <code>bow_thanks</code> 与 <code>happy_steps</code>。带 BASE 的动作会单独显示机身轨迹。</p>
       <div class="motion-list" data-motion-list></div>
     </aside>
   </main>

@@ -87,3 +87,6 @@ data/
 # Local clangd and formatting configuration
 .clangd
 .clang-format
+
+# Temporary headless-browser profiles
+.browser-test-*/

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the browser preview GLB from the official Q1 URDF and binary STL files.
+"""Build browser preview GLBs from the official Q1 or T1 URDF and STL files.
 
 This deliberately avoids Blender or other external conversion tools. The URDF
 is the source of truth for the kinematic tree, visual origins, colors, and
@@ -26,6 +26,24 @@ ELEMENT_ARRAY_BUFFER = 34963
 FLOAT = 5126
 UNSIGNED_INT = 5125
 TRIANGLES = 4
+
+PROFILES = {
+    "q1": {
+        "urdf": Path("sim/assets/q1-urdf/urdf/q1_v3.urdf"),
+        "output": Path("frontend/model/q1_official.glb"),
+        "limit_overrides": {},
+    },
+    "t1": {
+        "urdf": Path("sim/assets/t1-urdf/urdf/T1-V2.urdf"),
+        "output": Path("frontend/model/t1_official.glb"),
+        # The URDF uses an unbounded placeholder for the rear feet. The SDK's
+        # measured hardware range is [-10, 10] rad.
+        "limit_overrides": {
+            "RL_FOOT_Joint": (-10.0, 10.0),
+            "RR_FOOT_Joint": (-10.0, 10.0),
+        },
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -170,10 +188,15 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
+def build(
+    urdf_path: Path,
+    output_path: Path,
+    limit_overrides: dict[str, tuple[float, float]] | None = None,
+) -> dict[str, object]:
     urdf_path = urdf_path.resolve()
     urdf_root = urdf_path.parent.parent
     robot = ET.parse(urdf_path).getroot()
+    limit_overrides = limit_overrides or {}
 
     links = {
         element.get("name"): element
@@ -203,8 +226,10 @@ def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
     gltf: dict[str, object] = {
         "asset": {
             "version": "2.0",
-            "generator": "PrimebotX Q1 official URDF builder",
-            "extras": {"source": "sim/assets/q1-urdf/urdf/q1_v3.urdf"},
+            "generator": "PrimebotX official URDF builder",
+            "extras": {
+                "source": urdf_path.relative_to(urdf_root.parent.parent).as_posix(),
+            },
         },
         "scene": 0,
         "scenes": [{"name": "Q1 official", "nodes": []}],
@@ -342,7 +367,27 @@ def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
         return index
 
     link_node_indices = {name: len(nodes) + index for index, name in enumerate(links)}
-    nodes.extend({"name": name} for name in links)
+    for link_name, link_element in links.items():
+        inertial = child(link_element, "inertial")
+        mass_element = child(inertial, "mass") if inertial is not None else None
+        inertial_origin = child(inertial, "origin") if inertial is not None else None
+        link_node: dict[str, object] = {
+            "name": link_name,
+            "extras": {
+                "urdfLink": link_name,
+                "mass": float(mass_element.get("value", "0"))
+                if mass_element is not None
+                else 0.0,
+                "inertialOrigin": list(
+                    numbers(
+                        inertial_origin.get("xyz") if inertial_origin is not None else None,
+                        3,
+                        (0.0, 0.0, 0.0),
+                    )
+                ),
+            },
+        }
+        nodes.append(link_node)
     joint_node_indices: dict[str, int] = {}
     link_children: dict[str, list[int]] = {name: [] for name in links}
 
@@ -404,7 +449,18 @@ def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
                 axis_element.get("xyz"), 3, (0.0, 0.0, 0.0)
             )
         limit_element = child(joint, "limit")
-        if limit_element is not None:
+        override = limit_overrides.get(joint_name)
+        if override is not None:
+            limits: dict[str, float] = {
+                "lower": override[0],
+                "upper": override[1],
+            }
+            if limit_element is not None:
+                for key in ("effort", "velocity"):
+                    if limit_element.get(key) is not None:
+                        limits[key] = float(limit_element.get(key, "0"))
+            joint_node["extras"]["limit"] = limits  # type: ignore[index]
+        elif limit_element is not None:
             limits: dict[str, float] = {}
             for key in ("lower", "upper", "effort", "velocity"):
                 if limit_element.get(key) is not None:
@@ -425,6 +481,10 @@ def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
         "urdf": "q1_v3.urdf",
         "activeJointCount": sum(1 for joint in joints if joint.get("type") == "revolute"),
         "fixedJointCount": sum(1 for joint in joints if joint.get("type") == "fixed"),
+        "limitOverrides": {
+            name: {"lower": values[0], "upper": values[1]}
+            for name, values in limit_overrides.items()
+        },
     }
 
     json_bytes = json.dumps(
@@ -450,7 +510,7 @@ def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
     glb_digest = hashlib.sha256(payload).hexdigest()
     manifest = {
         "version": 1,
-        "source": "q1_v3",
+        "source": urdf_path.stem,
         "urdf": urdf_path.relative_to(urdf_root).as_posix(),
         "urdfSha256": sha256(urdf_path),
         "glb": output_path.name,
@@ -487,19 +547,28 @@ def build(urdf_path: Path, output_path: Path) -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--profile",
+        choices=tuple(PROFILES),
+        default="q1",
+        help="official robot profile to build",
+    )
+    parser.add_argument(
         "--urdf",
         type=Path,
-        default=Path("sim/assets/q1-urdf/urdf/q1_v3.urdf"),
+        default=None,
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("frontend/model/q1_official.glb"),
+        default=None,
     )
     args = parser.parse_args()
-    manifest = build(args.urdf, args.output)
+    profile = PROFILES[args.profile]
+    urdf = args.urdf or profile["urdf"]
+    output = args.output or profile["output"]
+    manifest = build(urdf, output, profile["limit_overrides"])
     print(
-        f"built {args.output} "
+        f"built {output} "
         f"({manifest['glbBytes']} bytes, {manifest['activeJointCount']} active joints)"
     )
     return 0

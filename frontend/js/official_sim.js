@@ -1,18 +1,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {
-  Q1_OFFICIAL_FIXED_JOINTS,
-  Q1_OFFICIAL_JOINT_GROUPS,
-  Q1_OFFICIAL_JOINTS,
-  Q1_OFFICIAL_REST_POSE,
-} from './q1_official_config.js?v=1';
-import {
-  Q1_OFFICIAL_MOTIONS,
-  getOfficialMotion,
-  sampleOfficialMotionFrame,
-} from './q1_official_motions.js?v=1';
+import {ROBOT_PROFILES} from './robot_model_profiles.js?v=1';
 
-const MODEL_URL = 'model/q1_official.glb';
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const canvas = document.querySelector('[data-sim-canvas]');
@@ -20,9 +9,16 @@ const stage = document.querySelector('.sim-stage');
 const loading = document.querySelector('[data-loading]');
 const errorBox = document.querySelector('[data-error]');
 const modelStatus = document.querySelector('[data-model-status]');
+const modelTitle = document.querySelector('[data-model-title]');
+const modelSubtitle = document.querySelector('[data-model-subtitle]');
+const modelStageName = document.querySelector('[data-model-stage-name]');
+const modelVersion = document.querySelector('[data-model-version]');
+const jointCount = document.querySelector('[data-joint-count]');
+const modelPicker = document.querySelector('[data-model-picker]');
 const groupsRoot = document.querySelector('[data-joint-groups]');
 const fixedRoot = document.querySelector('[data-fixed-joints]');
 const motionRoot = document.querySelector('[data-motion-list]');
+const motionNote = document.querySelector('[data-motion-note]');
 const motionState = document.querySelector('[data-motion-state]');
 const motionTime = document.querySelector('[data-motion-time]');
 const motionProgress = document.querySelector('[data-motion-progress]');
@@ -35,10 +31,22 @@ const dragGroup = document.querySelector('[data-drag-group]');
 const dragName = document.querySelector('[data-drag-name]');
 const dragAngle = document.querySelector('[data-drag-angle]');
 const dragSafety = document.querySelector('[data-drag-safety]');
+const stabilityHud = document.querySelector('[data-stability-hud]');
+const stabilityState = document.querySelector('[data-stability-state]');
+const contactCount = document.querySelector('[data-contact-count]');
+const stabilityMargin = document.querySelector('[data-stability-margin]');
+const stabilityReason = document.querySelector('[data-stability-reason]');
 
 const controls = new Map();
-const pose = {...Q1_OFFICIAL_REST_POSE};
-const jointDefinitions = new Map(Q1_OFFICIAL_JOINTS.map((joint) => [joint.name, joint]));
+const modelStates = new Map(Object.keys(ROBOT_PROFILES).map((id) => [
+  id,
+  {metrics: null},
+]));
+const loadedModels = new Map();
+let activeModelId = 'q1';
+let profile = ROBOT_PROFILES.q1;
+let pose = {...profile.restPose};
+let jointDefinitions = new Map(profile.joints.map((joint) => [joint.name, joint]));
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const worldPoint = new THREE.Vector3();
@@ -67,11 +75,17 @@ let fittedDistance = 3.1;
 let pointerState = null;
 let pinchDistance = 0;
 let draggableMeshes = [];
+const footLocalBounds = new Map();
+const bodySupportBounds = new Map();
 let hoveredJointName = null;
 let jointDrag = null;
 let selectionMarker = null;
 let selectionAxis = null;
 let collisionBlocked = false;
+let supportLine = null;
+let comMarker = null;
+let comStem = null;
+let lastStability = null;
 const dragPointers = new Map();
 
 function formatRadians(value) {
@@ -86,8 +100,11 @@ function setStatus(text, state = 'loading') {
 }
 
 function buildControls() {
-  Q1_OFFICIAL_JOINT_GROUPS.forEach((group) => {
-    const joints = Q1_OFFICIAL_JOINTS.filter((joint) => joint.group === group.id);
+  controls.clear();
+  groupsRoot.replaceChildren();
+  fixedRoot.replaceChildren();
+  profile.jointGroups.forEach((group) => {
+    const joints = profile.joints.filter((joint) => joint.group === group.id);
     const section = document.createElement('section');
     section.className = 'joint-group';
     section.innerHTML = `
@@ -103,10 +120,10 @@ function buildControls() {
       label.innerHTML = `
         <span class="joint-control__head">
           <span class="joint-control__name" title="${joint.name}">${joint.label}</span>
-          <output>${formatRadians(Q1_OFFICIAL_REST_POSE[joint.name])}</output>
+          <output>${formatRadians(profile.restPose[joint.name])}</output>
         </span>
         <input type="range" min="${joint.min}" max="${joint.max}" step="0.001"
-               value="${Q1_OFFICIAL_REST_POSE[joint.name]}" aria-label="${joint.label}">
+               value="${profile.restPose[joint.name]}" aria-label="${joint.label}">
         <span class="joint-control__limits">
           <span>${joint.min.toFixed(3)}</span>
           <span>${joint.max.toFixed(3)}</span>
@@ -136,7 +153,7 @@ function buildControls() {
     groupsRoot.appendChild(section);
   });
 
-  Q1_OFFICIAL_FIXED_JOINTS.forEach((joint) => {
+  profile.fixedJoints.forEach((joint) => {
     const row = document.createElement('div');
     row.className = 'fixed-joint';
     row.innerHTML = `<span>${joint.label} · ${joint.name}</span><span>${joint.reason}</span>`;
@@ -145,7 +162,15 @@ function buildControls() {
 }
 
 function buildMotionList() {
-  Q1_OFFICIAL_MOTIONS.forEach((motion) => {
+  motionRoot.replaceChildren();
+  if (!profile.motions.length) {
+    const empty = document.createElement('p');
+    empty.className = 'motion-empty';
+    empty.textContent = 'T1 动作验收暂未开发';
+    motionRoot.appendChild(empty);
+    return;
+  }
+  profile.motions.forEach((motion) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'motion-card';
@@ -157,8 +182,10 @@ function buildMotionList() {
         <small>${motion.description || motion.label}</small>
       </span>
       <span class="motion-card__meta">
-        <span>${motion.duration.toFixed(1)}s</span>
+        <span>${motion.kind === 'static' ? '静态' : `${motion.duration.toFixed(1)}s`}</span>
+        ${motion.officialId ? `<span>#${motion.officialId}</span>` : ''}
         ${motion.hasBaseMotion ? '<span class="motion-card__base">BASE</span>' : ''}
+        ${motion.previewOnly ? '<span class="motion-card__base">示意</span>' : ''}
       </span>
     `;
     button.addEventListener('click', () => playMotion(motion.id));
@@ -227,7 +254,47 @@ function initScene() {
   );
   selectionAxis.renderOrder = 19;
   selectionAxis.visible = false;
-  scene.add(selectionMarker, selectionAxis);
+  supportLine = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+    ]),
+    new THREE.LineBasicMaterial({
+      color: 0x9dd8ca,
+      transparent: true,
+      opacity: 0.65,
+      depthTest: false,
+    }),
+  );
+  supportLine.visible = false;
+  supportLine.renderOrder = 18;
+  comMarker = new THREE.Mesh(
+    new THREE.SphereGeometry(0.018, 16, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0x9dd8ca,
+      transparent: true,
+      opacity: 0.88,
+      depthTest: false,
+    }),
+  );
+  comMarker.visible = false;
+  comMarker.renderOrder = 21;
+  comStem = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+    ]),
+    new THREE.LineBasicMaterial({
+      color: 0x9dd8ca,
+      transparent: true,
+      opacity: 0.52,
+      depthTest: false,
+    }),
+  );
+  comStem.visible = false;
+  comStem.renderOrder = 20;
+  scene.add(selectionMarker, selectionAxis, supportLine, comMarker, comStem);
 
   resize();
   new ResizeObserver(resize).observe(canvas.parentElement);
@@ -446,7 +513,7 @@ function highlightJointControl(name) {
 function showJointHud(name, safety, blocked) {
   const definition = jointDefinitions.get(name);
   if (!definition) return;
-  const group = Q1_OFFICIAL_JOINT_GROUPS.find((item) => item.id === definition.group);
+  const group = profile.jointGroups.find((item) => item.id === definition.group);
   clearTimeout(fixedNoticeTimer);
   dragHud.hidden = false;
   dragHud.classList.toggle('is-blocked', blocked);
@@ -549,14 +616,19 @@ function freezeActiveMotion() {
 
 function commitJointValue(name, candidate) {
   const previous = pose[name];
+  const previousStability = profile.stabilityEnabled ? computeStability() : null;
   if (Math.abs(candidate - previous) < 1e-8) {
     collisionBlocked = false;
     return {value: previous, reason: ''};
   }
   setJointValue(name, candidate);
-  const immediateReason = collisionReason();
+  if (profile.autoGround) groundCurrentPose();
+  const immediateReason = profile.stabilityEnabled
+    ? manualSafetyReason(previousStability)
+    : collisionReason();
   if (!immediateReason) {
     collisionBlocked = false;
+    if (profile.stabilityEnabled) updateStabilityHud(lastStability);
     return {value: candidate, reason: ''};
   }
 
@@ -565,11 +637,18 @@ function commitJointValue(name, candidate) {
   for (let pass = 0; pass < 8; pass += 1) {
     const middle = (safe + blocked) / 2;
     setJointValue(name, middle);
-    if (collisionReason()) blocked = middle;
+    if (profile.autoGround) groundCurrentPose();
+    if (profile.stabilityEnabled
+      ? manualSafetyReason(previousStability)
+      : collisionReason()) {
+      blocked = middle;
+    }
     else safe = middle;
   }
   setJointValue(name, safe);
+  if (profile.autoGround) groundCurrentPose();
   collisionBlocked = true;
+  if (profile.stabilityEnabled) updateStabilityHud(computeStability());
   return {value: safe, reason: immediateReason};
 }
 
@@ -710,7 +789,8 @@ function legCapsules(side) {
   ];
 }
 
-function collisionReason() {
+function q1CollisionReason() {
+  model.updateMatrixWorld(true);
   const shoulders = ['left', 'right']
     .map((side) => getJointPosition(`${side}_shoulder_pitch_joint`))
     .filter(Boolean);
@@ -756,6 +836,288 @@ function collisionReason() {
   const bounds = new THREE.Box3().setFromObject(robotAxis);
   if (bounds.min.y < -0.012) return '模型将进入地面以下';
   return '';
+}
+
+function t1LimbCapsules(prefix) {
+  const hip = getJointPosition(`${prefix}_HIP_ROLL_Joint`);
+  const knee = getJointPosition(`${prefix}_KNEE_Joint`);
+  const footJoint = getJointPosition(`${prefix}_FOOT_Joint`);
+  const footCenter = getLinkCenter(`${prefix}_FOOT_Link`);
+  if (!hip || !knee || !footCenter) return [];
+  const upperStart = hip.clone().lerp(knee, 0.7);
+  const upperEnd = hip.clone().lerp(knee, 0.96);
+  const lowerEnd = footCenter.clone();
+  return [
+    makeCapsule(upperStart, upperEnd, 0.048, `${prefix}_upper_limb`),
+    makeCapsule(
+      footJoint || knee,
+      lowerEnd,
+      prefix.startsWith('F') ? 0.042 : 0.052,
+      `${prefix}_lower_limb`,
+    ),
+  ];
+}
+
+function t1CollisionReason() {
+  model.updateMatrixWorld(true);
+  const bodyCenter = getLinkCenter('BASELINK');
+  if (!bodyCenter) return '';
+  const body = makeCapsule(
+    bodyCenter.clone().add(new THREE.Vector3(-0.12, 0, 0)),
+    bodyCenter.clone().add(new THREE.Vector3(0.12, 0, 0)),
+    0.085,
+    'T1 机身',
+  );
+  const limbs = ['FL', 'FR', 'RL', 'RR'].map(t1LimbCapsules);
+  for (let limbIndex = 0; limbIndex < limbs.length; limbIndex += 1) {
+    for (const capsule of limbs[limbIndex]) {
+      if (!capsule.name.endsWith('_upper_limb') && capsuleGap(capsule, body) < 0.008) {
+        return `${capsule.name} 与机身发生碰撞`;
+      }
+      for (let otherIndex = limbIndex + 1; otherIndex < limbs.length; otherIndex += 1) {
+        for (const other of limbs[otherIndex]) {
+          if (capsuleGap(capsule, other) < 0.008) {
+            return `${capsule.name} 与 ${other.name} 发生碰撞`;
+          }
+        }
+      }
+    }
+  }
+  const bounds = new THREE.Box3().setFromObject(robotAxis);
+  if (bounds.min.y < -0.012) return '模型将进入地面以下';
+  return '';
+}
+
+function collisionReason() {
+  return profile.id === 't1' ? t1CollisionReason() : q1CollisionReason();
+}
+
+function computeStability() {
+  model.updateMatrixWorld(true);
+  const contactTolerance = 0.016;
+  const requiredStableMargin = 0.01;
+  const contactPoints = [];
+  const contacts = [];
+  const bodyContacts = [];
+  const feet = [];
+  const corner = new THREE.Vector3();
+  profile.footLinks.forEach((linkName) => {
+    const link = model.getObjectByName(linkName);
+    const bounds = footLocalBounds.get(linkName);
+    if (!link || !bounds) return;
+    const points = [];
+    for (let index = 0; index < 8; index += 1) {
+      corner.set(
+        index & 1 ? bounds.max.x : bounds.min.x,
+        index & 2 ? bounds.max.y : bounds.min.y,
+        index & 4 ? bounds.max.z : bounds.min.z,
+      ).applyMatrix4(link.matrixWorld);
+      points.push(corner.clone());
+    }
+    const lowest = Math.min(...points.map((point) => point.y));
+    feet.push({linkName, minY: lowest, contact: lowest <= contactTolerance});
+    if (lowest <= contactTolerance) {
+      contacts.push({linkName, lowest});
+      points
+        .filter((point) => point.y <= lowest + 0.008)
+        .forEach((point) => contactPoints.push({x: point.x, z: point.z}));
+    }
+  });
+  profile.bodySupportLinks.forEach((linkName) => {
+    const link = model.getObjectByName(linkName);
+    const bounds = bodySupportBounds.get(linkName);
+    if (!link || !bounds) return;
+    const points = [];
+    for (let index = 0; index < 8; index += 1) {
+      corner.set(
+        index & 1 ? bounds.max.x : bounds.min.x,
+        index & 2 ? bounds.max.y : bounds.min.y,
+        index & 4 ? bounds.max.z : bounds.min.z,
+      ).applyMatrix4(link.matrixWorld);
+      points.push(corner.clone());
+    }
+    const lowest = Math.min(...points.map((point) => point.y));
+    if (lowest <= contactTolerance) {
+      bodyContacts.push({linkName, lowest});
+      points
+        .filter((point) => point.y <= lowest + 0.008)
+        .forEach((point) => contactPoints.push({x: point.x, z: point.z}));
+    }
+  });
+
+  let totalMass = 0;
+  const centerOfMass = new THREE.Vector3();
+  model.traverse((node) => {
+    const mass = Number(node.userData?.mass || 0);
+    if (!node.userData?.urdfLink || mass <= 0) return;
+    const origin = node.userData.inertialOrigin || [0, 0, 0];
+    worldPoint.set(origin[0], origin[1], origin[2]).applyMatrix4(node.matrixWorld);
+    centerOfMass.addScaledVector(worldPoint, mass);
+    totalMass += mass;
+  });
+  if (totalMass > 0) centerOfMass.multiplyScalar(1 / totalMass);
+
+  const hull = convexHull(contactPoints);
+  const point = {x: centerOfMass.x, z: centerOfMass.z};
+  let margin = 0;
+  let stable = false;
+  if (contactPoints.length && hull.length >= 3) {
+    margin = polygonMargin(hull, point);
+    stable = margin >= requiredStableMargin;
+  }
+  let state = 'unstable';
+  let reason = '未检测到有效足端支撑';
+  if (contactPoints.length && hull.length >= 3) {
+    if (stable) {
+      state = contacts.length ? 'stable' : 'supported';
+      reason = contacts.length
+        ? `${profile.stabilityLabel}，质心位于安全支撑区域内`
+        : '机身支撑，足端未接触';
+    } else if (margin >= 0) {
+      state = 'marginal';
+      reason = '质心接近支撑边界，稳定裕量不足';
+    } else {
+      reason = '质心投影超出足端支撑多边形';
+    }
+  } else if (contactPoints.length) {
+    reason = '足端接触点不足以构成支撑区域';
+  }
+  const result = {
+    state,
+    reason,
+    margin,
+    contactCount: contacts.length,
+    bodyContactCount: bodyContacts.length,
+    supportPointCount: contactPoints.length,
+    contactLinks: contacts.map((item) => item.linkName),
+    feet,
+    centerOfMass: centerOfMass.clone(),
+    supportPolygon: hull,
+  };
+  drawStability(result);
+  return result;
+}
+
+function convexHull(points) {
+  const unique = [...new Map(
+    points.map((point) => [`${point.x.toFixed(5)}:${point.z.toFixed(5)}`, point]),
+  ).values()].sort((a, b) => a.x - b.x || a.z - b.z);
+  if (unique.length <= 2) return unique;
+  const cross = (origin, a, b) => (
+    (a.x - origin.x) * (b.z - origin.z)
+    - (a.z - origin.z) * (b.x - origin.x)
+  );
+  const lower = [];
+  unique.forEach((point) => {
+    while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), point) <= 0) lower.pop();
+    lower.push(point);
+  });
+  const upper = [];
+  [...unique].reverse().forEach((point) => {
+    while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), point) <= 0) upper.pop();
+    upper.push(point);
+  });
+  lower.pop();
+  upper.pop();
+  return [...lower, ...upper];
+}
+
+function pointSegmentDistance(point, start, end) {
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const lengthSq = dx * dx + dz * dz;
+  if (lengthSq < 1e-12) return Math.hypot(point.x - start.x, point.z - start.z);
+  const t = clamp(
+    ((point.x - start.x) * dx + (point.z - start.z) * dz) / lengthSq,
+    0,
+    1,
+  );
+  return Math.hypot(
+    point.x - (start.x + dx * t),
+    point.z - (start.z + dz * t),
+  );
+}
+
+function polygonMargin(polygon, point) {
+  let inside = true;
+  let distance = Infinity;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const start = polygon[index];
+    const end = polygon[(index + 1) % polygon.length];
+    const side = (end.x - start.x) * (point.z - start.z)
+      - (end.z - start.z) * (point.x - start.x);
+    if (side < 0) inside = false;
+    distance = Math.min(distance, pointSegmentDistance(point, start, end));
+  }
+  return inside ? distance : -distance;
+}
+
+function drawStability(result) {
+  if (!supportLine || !comMarker || !comStem) return;
+  const hue = result.state === 'stable' ? 0x9dd8ca
+    : result.state === 'marginal' ? 0xefb46e : 0xef7c74;
+  supportLine.material.color.setHex(hue);
+  comMarker.material.color.setHex(hue);
+  comStem.material.color.setHex(hue);
+  if (result.supportPolygon.length >= 3) {
+    const points = result.supportPolygon.map((point) => (
+      new THREE.Vector3(point.x, 0.006, point.z)
+    ));
+    supportLine.geometry.dispose();
+    supportLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    supportLine.visible = true;
+  } else {
+    supportLine.visible = false;
+  }
+  comMarker.position.copy(result.centerOfMass);
+  comMarker.visible = true;
+  const positions = comStem.geometry.attributes.position;
+  positions.setXYZ(0, result.centerOfMass.x, result.centerOfMass.y, result.centerOfMass.z);
+  positions.setXYZ(1, result.centerOfMass.x, 0.004, result.centerOfMass.z);
+  positions.needsUpdate = true;
+  comStem.visible = true;
+}
+
+function updateStabilityHud(result) {
+  lastStability = result;
+  const needsDynamicBalance = profile.id === 't1'
+    && activeMotion?.id === 'biped_stand'
+    && result.state === 'unstable';
+  stabilityHud.classList.toggle(
+    'is-stable',
+    result.state === 'stable' || result.state === 'supported',
+  );
+  stabilityHud.classList.toggle(
+    'is-marginal',
+    result.state === 'marginal' || needsDynamicBalance,
+  );
+  stabilityHud.classList.toggle(
+    'is-unstable',
+    result.state === 'unstable' && !needsDynamicBalance,
+  );
+  stabilityState.textContent = result.state === 'stable' ? '稳定'
+    : result.state === 'supported' ? '机身支撑'
+      : needsDynamicBalance ? '动态平衡'
+      : result.state === 'marginal' ? '临界' : '失稳';
+  contactCount.value = `${result.contactCount}`;
+  stabilityMargin.value = Number.isFinite(result.margin)
+    ? `${result.margin.toFixed(3)} m`
+    : '--';
+  stabilityReason.textContent = needsDynamicBalance
+    ? '双足站姿需要运控系统主动平衡'
+    : result.reason;
+}
+
+function manualSafetyReason(previousStability) {
+  const collision = collisionReason();
+  if (collision) return collision;
+  const current = computeStability();
+  if (current.state !== 'unstable') return '';
+  // Once a predefined pose is already dynamically unstable, keep the joints
+  // adjustable so the operator can recover it. Collision and ground checks
+  // remain active; new instability is only blocked from stable poses.
+  if (previousStability.state === 'unstable') return '';
+  return '准静态稳定性检查未通过';
 }
 
 function capsuleGap(first, second) {
@@ -824,67 +1186,208 @@ function updateCamera() {
   camera.lookAt(0, cameraFocusHeight, 0);
 }
 
-async function loadModel() {
-  const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync(MODEL_URL);
-  model = gltf.scene;
-  robotAxis.add(model);
+function updateModelChrome() {
+  modelTitle.textContent = profile.title;
+  modelSubtitle.textContent = profile.subtitle;
+  modelStageName.textContent = `${profile.label} · OFFICIAL STL GEOMETRY`;
+  modelVersion.textContent = profile.id === 'q1' ? 'Q1 v3' : 'T1 V2';
+  jointCount.textContent = `${profile.joints.length} active joints`;
+  modelPicker.value = profile.id;
+  motionNote.innerHTML = profile.id === 'q1'
+    ? '已移除 <code>bow_thanks</code> 与 <code>happy_steps</code>。带 BASE 的动作会单独显示机身轨迹。'
+    : 'T1 动作验收暂未开发，当前仅用于模型、关节与碰撞检查。';
+  document.title = `${profile.title} · PrimebotX`;
+  document.documentElement.dataset.robotModel = profile.id;
+}
+
+function bindCurrentModel() {
+  jointNodes = new Map();
+  jointBindings = new Map();
   draggableMeshes = [];
+  footLocalBounds.clear();
+  bodySupportBounds.clear();
   model.traverse((object) => {
     if (object.isMesh) draggableMeshes.push(object);
   });
   model.updateMatrixWorld(true);
 
-  Q1_OFFICIAL_JOINTS.forEach((joint) => {
+  profile.joints.forEach((joint) => {
     const node = model.getObjectByName(joint.name);
     if (!node) throw new Error(`官方模型缺少关节节点：${joint.name}`);
+    const cachedBase = loadedModels.get(activeModelId)?.jointBaseQuaternions?.get(joint.name);
     const binding = {
       node,
-      baseQuaternion: node.quaternion.clone(),
+      baseQuaternion: (cachedBase || node.quaternion).clone(),
       axis: new THREE.Vector3(...joint.axis).normalize(),
     };
     jointNodes.set(joint.name, node);
     jointBindings.set(joint.name, binding);
   });
-  Q1_OFFICIAL_FIXED_JOINTS.forEach((joint) => {
+  profile.fixedJoints.forEach((joint) => {
     if (!model.getObjectByName(joint.name)) {
       throw new Error(`官方模型缺少固定关节节点：${joint.name}`);
     }
   });
+  captureFootBounds();
+}
 
-  applyPose(Q1_OFFICIAL_REST_POSE);
+function captureFootBounds() {
+  const inverse = new THREE.Matrix4();
+  profile.footLinks.forEach((linkName) => {
+    const link = model.getObjectByName(linkName);
+    if (!link) return;
+    inverse.copy(link.matrixWorld).invert();
+    const box = new THREE.Box3();
+    link.children.forEach((child) => {
+      if (child.isMesh) {
+        const childBox = new THREE.Box3().setFromObject(child).applyMatrix4(inverse);
+        box.union(childBox);
+      }
+    });
+    if (!box.isEmpty()) footLocalBounds.set(linkName, box.clone());
+  });
+  profile.bodySupportLinks.forEach((linkName) => {
+    const link = model.getObjectByName(linkName);
+    if (!link) return;
+    inverse.copy(link.matrixWorld).invert();
+    const box = new THREE.Box3();
+    link.children.forEach((child) => {
+      if (child.isMesh) {
+        const childBox = new THREE.Box3().setFromObject(child).applyMatrix4(inverse);
+        box.union(childBox);
+      }
+    });
+    if (!box.isEmpty()) bodySupportBounds.set(linkName, box.clone());
+  });
+}
+
+async function loadRobotAsset(id) {
+  if (loadedModels.has(id)) return loadedModels.get(id).scene;
+  const loader = new GLTFLoader();
+  const gltf = await loader.loadAsync(ROBOT_PROFILES[id].glb);
+  const jointBaseQuaternions = new Map();
+  ROBOT_PROFILES[id].joints.forEach((joint) => {
+    const node = gltf.scene.getObjectByName(joint.name);
+    if (node) jointBaseQuaternions.set(joint.name, node.quaternion.clone());
+  });
+  loadedModels.set(id, {scene: gltf.scene, jointBaseQuaternions});
+  return gltf.scene;
+}
+
+async function activateModel(id, {initial = false} = {}) {
+  const nextProfile = ROBOT_PROFILES[id];
+  if (!nextProfile) return false;
+  if (id === activeModelId && ready) return true;
+  const previousId = activeModelId;
+  const previousReady = ready;
+  modelPicker.disabled = true;
+  loading.hidden = false;
+  errorBox.hidden = true;
+  setStatus(`正在加载 ${nextProfile.label}`, 'loading');
+  try {
+    const nextModel = await loadRobotAsset(id);
+    if (previousReady) {
+      if (playing || activeMotion) freezeActiveMotion();
+      robotAxis.remove(model);
+    }
+    activeModelId = id;
+    profile = nextProfile;
+    jointDefinitions = new Map(profile.joints.map((joint) => [joint.name, joint]));
+    pose = {...profile.restPose};
+    model = nextModel;
+    robotAxis.add(model);
+    bindCurrentModel();
+    applyPose(pose);
+    let metrics = modelStates.get(id).metrics;
+    if (!metrics) {
+      metrics = measureModel();
+      modelStates.get(id).metrics = metrics;
+    }
+    applyModelMetrics(metrics);
+    setBase({side: 0, yaw: 0}, false);
+    buildControls();
+    buildMotionList();
+    updateModelChrome();
+    stopButton.disabled = true;
+    motionState.textContent = '已恢复默认站姿';
+    motionTime.textContent = '0.00 / 0.00 s';
+    motionProgress.style.width = '0%';
+    syncControls(true);
+    stabilityHud.hidden = !profile.stabilityEnabled;
+    if (profile.stabilityEnabled) {
+      updateStabilityHud(computeStability());
+    } else {
+      lastStability = null;
+      supportLine.visible = false;
+      comMarker.visible = false;
+      comStem.visible = false;
+    }
+    fittedDistance = metrics.fittedDistance;
+    targetOrbit = {yaw: 0, pitch: 0.08, distance: fittedDistance};
+    orbit = {...targetOrbit};
+    ready = true;
+    modelPicker.disabled = false;
+    loading.hidden = true;
+    setStatus('官方模型已加载', 'ready');
+    window.dispatchEvent(new CustomEvent('q1-sim-model-changed', {detail: {model: id}}));
+    return true;
+  } catch (error) {
+    console.error(error);
+    loading.hidden = true;
+    errorBox.hidden = false;
+    errorBox.textContent = `${nextProfile.label} 官方模型加载失败：${error.message}`;
+    setStatus('加载失败', 'error');
+    modelPicker.value = previousId;
+    modelPicker.disabled = false;
+    document.documentElement.dataset.q1SimError = error.message;
+    return false;
+  }
+}
+
+function measureModel() {
+  const measuredPose = {...pose};
+  robotAxis.position.set(0, 0, 0);
+  applyPose(profile.restPose);
   model.updateMatrixWorld(true);
   const bounds = new THREE.Box3().setFromObject(robotAxis);
   const center = bounds.getCenter(new THREE.Vector3());
-  robotAxis.position.x -= center.x;
-  robotAxis.position.z -= center.z;
-  robotAxis.position.y -= bounds.min.y;
+  const position = new THREE.Vector3(
+    -center.x,
+    -bounds.min.y,
+    -center.z,
+  );
+  robotAxis.position.copy(position);
   robotAxis.updateMatrixWorld(true);
   const sizedBounds = new THREE.Box3().setFromObject(robotAxis);
   const size = sizedBounds.getSize(new THREE.Vector3());
-  cameraFocusHeight = (sizedBounds.min.y + sizedBounds.max.y) / 2;
+  const focusHeight = (sizedBounds.min.y + sizedBounds.max.y) / 2;
   const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
   const fitHeight = size.y / (2 * Math.tan(halfFov));
   const fitWidth = size.x / (2 * Math.tan(halfFov) * Math.max(camera.aspect, 0.2));
-  fittedDistance = Math.max(2.2, Math.max(fitHeight, fitWidth) * 1.2);
-  targetOrbit.distance = fittedDistance;
-  orbit = {...targetOrbit};
+  applyPose(measuredPose);
+  return {
+    position,
+    focusHeight,
+    fittedDistance: Math.max(2.2, Math.max(fitHeight, fitWidth) * 1.2),
+  };
+}
 
-  ready = true;
-  loading.hidden = true;
-  setStatus('官方模型已加载', 'ready');
-  window.dispatchEvent(new CustomEvent('q1-sim-ready'));
+function applyModelMetrics(metrics) {
+  robotAxis.position.copy(metrics.position);
+  cameraFocusHeight = metrics.focusHeight;
+  fittedDistance = metrics.fittedDistance;
+  robotAxis.updateMatrixWorld(true);
 }
 
 function applyPose(nextPose) {
   jointBindings.forEach((binding, name) => {
-    const value = nextPose[name] ?? Q1_OFFICIAL_REST_POSE[name];
+    const value = nextPose[name] ?? profile.restPose[name];
     binding.node.quaternion.copy(binding.baseQuaternion).multiply(
       new THREE.Quaternion().setFromAxisAngle(binding.axis, value),
     );
   });
   jointNodes.forEach((_node, name) => {
-    pose[name] = nextPose[name] ?? Q1_OFFICIAL_REST_POSE[name];
+    pose[name] = nextPose[name] ?? profile.restPose[name];
   });
 }
 
@@ -902,11 +1405,29 @@ function syncControls(force = false) {
 function setBase(base, active) {
   if (basePivot) {
     basePivot.position.x = base.side;
-    basePivot.rotation.y = THREE.MathUtils.degToRad(base.yaw);
+    basePivot.position.y = 0;
+    basePivot.rotation.set(
+      base.pitch || 0,
+      THREE.MathUtils.degToRad(base.yaw || 0),
+      base.roll || 0,
+      'XYZ',
+    );
+    if (profile.autoGround) groundCurrentPose();
   }
   baseSide.value = `${base.side.toFixed(3)} m`;
   baseYaw.value = `${base.yaw.toFixed(1)}°`;
   baseHud.classList.toggle('is-active', active);
+}
+
+function groundCurrentPose() {
+  if (!model || !basePivot) return 0;
+  basePivot.position.y = 0;
+  basePivot.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(robotAxis);
+  if (!Number.isFinite(bounds.min.y)) return 0;
+  basePivot.position.y -= bounds.min.y;
+  basePivot.updateMatrixWorld(true);
+  return -bounds.min.y;
 }
 
 function setActiveCard(id) {
@@ -918,7 +1439,7 @@ function setActiveCard(id) {
 }
 
 function playMotion(id) {
-  const motion = getOfficialMotion(id);
+  const motion = profile.getMotion(id);
   if (!ready || !motion) return;
   if (activeMotion?.id === id && playing) {
     stopMotion();
@@ -932,14 +1453,17 @@ function playMotion(id) {
   dragHud.hidden = true;
   activeMotion = motion;
   actionTime = 0;
-  playing = true;
+  playing = motion.kind !== 'static';
   stopButton.disabled = false;
   motionState.textContent = motion.label;
-  motionTime.textContent = `0.00 / ${motion.duration.toFixed(2)} s`;
+  motionTime.textContent = motion.kind === 'static'
+    ? '静态姿态'
+    : `0.00 / ${motion.duration.toFixed(2)} s`;
   setActiveCard(id);
-  const first = sampleOfficialMotionFrame(id, 0);
+  const first = profile.sampleFrame(id, 1);
   applyPose(first.pose);
   setBase(first.base, motion.hasBaseMotion);
+  if (profile.stabilityEnabled) updateStabilityHud(computeStability());
   syncControls(true);
 }
 
@@ -961,14 +1485,16 @@ function stopMotion() {
   motionTime.textContent = `0.00 / 0.00 s`;
   motionProgress.style.width = '0%';
   setActiveCard(null);
-  applyPose(Q1_OFFICIAL_REST_POSE);
+  applyPose(profile.restPose);
   setBase({side: 0, yaw: 0}, false);
+  if (profile.stabilityEnabled) updateStabilityHud(computeStability());
   syncControls(true);
 }
 
 function resetPose() {
   stopMotion();
-  applyPose(Q1_OFFICIAL_REST_POSE);
+  applyPose(profile.restPose);
+  if (profile.stabilityEnabled) updateStabilityHud(computeStability());
   syncControls(true);
 }
 
@@ -976,9 +1502,10 @@ function updateAction(time) {
   if (!playing || !activeMotion) return;
   actionTime = Math.min(activeMotion.duration, actionTime + time);
   const progress = activeMotion.duration ? actionTime / activeMotion.duration : 1;
-  const frame = sampleOfficialMotionFrame(activeMotion.id, progress);
+  const frame = profile.sampleFrame(activeMotion.id, progress);
   applyPose(frame.pose);
   setBase(frame.base, activeMotion.hasBaseMotion);
+  if (profile.stabilityEnabled) updateStabilityHud(computeStability());
   syncControls();
   motionProgress.style.width = `${progress * 100}%`;
   motionTime.textContent = `${actionTime.toFixed(2)} / ${activeMotion.duration.toFixed(2)} s`;
@@ -1000,26 +1527,24 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') stopMotion();
 });
 
-buildControls();
-buildMotionList();
 initScene();
-loadModel().catch((error) => {
-  console.error(error);
-  loading.hidden = true;
-  errorBox.hidden = false;
-  errorBox.textContent = `官方模型加载失败：${error.message}`;
-  setStatus('加载失败', 'error');
-  document.documentElement.dataset.q1SimError = error.message;
+activateModel('q1', {initial: true});
+
+modelPicker.addEventListener('change', () => {
+  const next = modelPicker.value;
+  activateModel(next);
 });
 
 Object.defineProperty(window, '__q1OfficialSim', {
   configurable: false,
   value: Object.freeze({
     get ready() { return ready; },
+    get model() { return activeModelId; },
     get pose() { return {...pose}; },
-    get motions() { return Q1_OFFICIAL_MOTIONS.map((motion) => motion.id); },
+    get motions() { return profile.motions.map((motion) => motion.id); },
     get orbitTarget() { return {...targetOrbit}; },
     get collisionBlocked() { return collisionBlocked; },
+    get stability() { return lastStability ? {...lastStability} : null; },
     pickAt(clientX, clientY) {
       const picked = pickJointAt(clientX, clientY);
       return picked ? {
@@ -1036,18 +1561,58 @@ Object.defineProperty(window, '__q1OfficialSim', {
     probePose(overrides) {
       if (!ready) return '';
       const saved = {...pose};
+      const savedBaseY = basePivot.position.y;
       Object.entries(overrides || {}).forEach(([name, value]) => {
         const definition = jointDefinitions.get(name);
         if (definition) {
           setJointValue(name, clamp(Number(value), definition.min, definition.max));
         }
       });
+      groundCurrentPose();
       const reason = collisionReason();
       Object.entries(saved).forEach(([name, value]) => setJointValue(name, value));
+      basePivot.position.y = savedBaseY;
+      basePivot.updateMatrixWorld(true);
       return reason;
+    },
+    probeStability(overrides) {
+      if (!ready) return null;
+      const saved = {...pose};
+      const savedBaseY = basePivot.position.y;
+      Object.entries(overrides || {}).forEach(([name, value]) => {
+        const definition = jointDefinitions.get(name);
+        if (definition) {
+          setJointValue(name, clamp(Number(value), definition.min, definition.max));
+        }
+      });
+      groundCurrentPose();
+      const result = computeStability();
+      Object.entries(saved).forEach(([name, value]) => setJointValue(name, value));
+      basePivot.position.y = savedBaseY;
+      basePivot.updateMatrixWorld(true);
+      computeStability();
+      return result;
+    },
+    previewPose(overrides, base = {}) {
+      if (!ready) return null;
+      stopMotion();
+      applyPose({...profile.restPose, ...(overrides || {})});
+      setBase({
+        side: base.side || 0,
+        yaw: base.yaw || 0,
+        pitch: base.pitch || 0,
+        roll: base.roll || 0,
+      }, false);
+      const result = computeStability();
+      updateStabilityHud(result);
+      syncControls(true);
+      return result;
     },
     collisionReason() {
       return collisionReason();
+    },
+    switchModel(id) {
+      return activateModel(id);
     },
     playMotion,
     stopMotion,
