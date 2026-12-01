@@ -86,6 +86,8 @@ let supportLine = null;
 let comMarker = null;
 let comStem = null;
 let lastStability = null;
+let liveMode = false;
+let liveSnapshot = null;
 const dragPointers = new Map();
 
 function formatRadians(value) {
@@ -329,6 +331,10 @@ function bindCameraControls() {
         stage.classList.add('is-camera-drag');
         return;
       }
+      if (liveMode) {
+        pointerState = null;
+        return;
+      }
       const picked = ready ? pickJointAt(event.clientX, event.clientY) : null;
       if (picked?.jointName) {
         pointerState = {
@@ -472,7 +478,7 @@ function clearHoveredJoint() {
 }
 
 function updateHover(clientX, clientY) {
-  if (!ready || dragPointers.size) return;
+  if (!ready || liveMode || dragPointers.size) return;
   const now = performance.now();
   if (now - lastHoverAt < 70) return;
   lastHoverAt = now;
@@ -1277,6 +1283,7 @@ async function loadRobotAsset(id) {
 async function activateModel(id, {initial = false} = {}) {
   const nextProfile = ROBOT_PROFILES[id];
   if (!nextProfile) return false;
+  if (liveMode && id !== 'q1') return false;
   if (id === activeModelId && ready) return true;
   const previousId = activeModelId;
   const previousReady = ready;
@@ -1439,6 +1446,7 @@ function setActiveCard(id) {
 }
 
 function playMotion(id) {
+  if (liveMode) return;
   const motion = profile.getMotion(id);
   if (!ready || !motion) return;
   if (activeMotion?.id === id && playing) {
@@ -1492,10 +1500,77 @@ function stopMotion() {
 }
 
 function resetPose() {
+  if (liveMode) return;
   stopMotion();
   applyPose(profile.restPose);
   if (profile.stabilityEnabled) updateStabilityHud(computeStability());
   syncControls(true);
+}
+
+function enterLiveMode() {
+  if (!ready || activeModelId !== 'q1') return false;
+  if (liveMode) return true;
+  freezeActiveMotion();
+  pointerState = null;
+  jointDrag = null;
+  dragPointers.clear();
+  hoveredJointName = null;
+  stage.classList.remove('is-joint-drag', 'is-joint-hover', 'is-camera-drag');
+  highlightJointControl(null);
+  if (selectionMarker) selectionMarker.visible = false;
+  if (selectionAxis) selectionAxis.visible = false;
+  dragHud.hidden = true;
+  motionState.textContent = '等待真机遥测';
+  motionTime.textContent = '-- / -- s';
+  motionProgress.style.width = '0%';
+  liveMode = true;
+  document.documentElement.dataset.q1Live = 'true';
+  modelPicker.disabled = true;
+  return true;
+}
+
+function applyLiveTelemetry(snapshot) {
+  if (!liveMode || activeModelId !== 'q1' || !ready) return false;
+  const nextPose = {};
+  for (const joint of profile.joints) {
+    const value = snapshot?.joints?.[joint.name];
+    if (!Number.isFinite(value)) return false;
+    nextPose[joint.name] = value;
+  }
+  applyPose(nextPose);
+  if (basePivot) {
+    basePivot.position.set(0, 0, 0);
+    if (snapshot.imu) {
+      basePivot.quaternion
+        .set(snapshot.imu.x, snapshot.imu.y, snapshot.imu.z, snapshot.imu.w)
+        .normalize();
+    } else {
+      basePivot.quaternion.identity();
+    }
+    basePivot.updateMatrixWorld(true);
+  }
+  liveSnapshot = {
+    ...snapshot,
+    joints: {...snapshot.joints},
+    imu: snapshot.imu ? {...snapshot.imu} : null,
+    bms: {...snapshot.bms},
+  };
+  motionState.textContent = '真机实时姿态';
+  syncControls(true);
+  return true;
+}
+
+function leaveLiveMode() {
+  if (!liveMode) {
+    modelPicker.disabled = false;
+    delete document.documentElement.dataset.q1Live;
+    return;
+  }
+  liveMode = false;
+  liveSnapshot = null;
+  delete document.documentElement.dataset.q1Live;
+  modelPicker.disabled = false;
+  stopMotion();
 }
 
 function updateAction(time) {
@@ -1524,7 +1599,7 @@ document.querySelector('[data-reset-pose]').addEventListener('click', resetPose)
 document.querySelector('[data-reset-view]').addEventListener('click', resetView);
 stopButton.addEventListener('click', stopMotion);
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') stopMotion();
+  if (event.key === 'Escape' && !liveMode) stopMotion();
 });
 
 initScene();
@@ -1545,6 +1620,8 @@ Object.defineProperty(window, '__q1OfficialSim', {
     get orbitTarget() { return {...targetOrbit}; },
     get collisionBlocked() { return collisionBlocked; },
     get stability() { return lastStability ? {...lastStability} : null; },
+    get liveMode() { return liveMode; },
+    get liveSnapshot() { return liveSnapshot; },
     pickAt(clientX, clientY) {
       const picked = pickJointAt(clientX, clientY);
       return picked ? {
@@ -1554,7 +1631,7 @@ Object.defineProperty(window, '__q1OfficialSim', {
       } : null;
     },
     tryJoint(name, value) {
-      if (!ready || !jointDefinitions.has(name)) return null;
+      if (liveMode || !ready || !jointDefinitions.has(name)) return null;
       stopMotion();
       return commitJointValue(name, Number(value));
     },
@@ -1594,7 +1671,7 @@ Object.defineProperty(window, '__q1OfficialSim', {
       return result;
     },
     previewPose(overrides, base = {}) {
-      if (!ready) return null;
+      if (liveMode || !ready) return null;
       stopMotion();
       applyPose({...profile.restPose, ...(overrides || {})});
       setBase({
@@ -1617,5 +1694,8 @@ Object.defineProperty(window, '__q1OfficialSim', {
     playMotion,
     stopMotion,
     resetPose,
+    enterLiveMode,
+    applyLiveTelemetry,
+    leaveLiveMode,
   }),
 });

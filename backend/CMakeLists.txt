@@ -62,6 +62,7 @@ endif()
 enable_testing()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME api_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/api_test.py $<TARGET_FILE:primebotx_backend>)
+add_test(NAME q1_telemetry_protocol COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/../bridge -p test_*.py)
 
 add_test(NAME auth_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/auth_test.py $<TARGET_FILE:primebotx_backend>)
 add_test(NAME chat_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/chat_test.py $<TARGET_FILE:primebotx_backend>)

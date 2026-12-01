@@ -30,6 +30,10 @@
       <span data-model-version>Q1 v3</span>
       <span data-joint-count>22 active joints</span>
       <span class="sim-status" data-model-status role="status">正在加载</span>
+      <button class="sim-live-button" type="button" data-live-open data-state="offline">
+        <span class="sim-live-button__dot" aria-hidden="true"></span>
+        <span data-live-label>连接真机</span>
+      </button>
     </div>
   </header>
 
@@ -65,7 +69,7 @@
       <div class="sim-stage__grid" aria-hidden="true"></div>
       <div class="sim-stage__label">
         <span data-model-stage-name>Q1 · OFFICIAL STL GEOMETRY</span>
-        <strong>未连接仿真器或真机</strong>
+        <strong data-stage-source>未连接仿真器或真机</strong>
       </div>
       <div class="stability-hud" data-stability-hud hidden>
         <span>准静态稳定性</span>
@@ -116,6 +120,43 @@
     </aside>
   </main>
 
+  <dialog class="sim-live-dialog" data-live-dialog aria-labelledby="live-dialog-title">
+    <div class="sim-live-dialog__body">
+      <header class="sim-live-dialog__head">
+        <div>
+          <p class="sim-kicker">Read-only telemetry</p>
+          <h2 id="live-dialog-title">连接 Q1 真机</h2>
+        </div>
+        <button class="sim-live-dialog__close" type="button" data-live-close aria-label="关闭">×</button>
+      </header>
+      <p class="sim-live-dialog__intro">
+        仿真页只接收真机状态，不向机器人发送控制命令。连接后关节滑杆和动作验收会临时收起。
+      </p>
+      <label class="sim-live-dialog__field">
+        <span>WebSocket 地址</span>
+        <input
+          type="url"
+          data-live-endpoint
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="ws://10.1.1.99:8765/telemetry?token=..."
+        >
+      </label>
+      <div class="sim-live-dialog__status" data-live-dialog-status data-state="offline">
+        真机未连接
+      </div>
+      <p class="sim-live-dialog__feedback" data-live-feedback role="status" aria-live="polite"></p>
+      <p class="sim-live-dialog__hint">
+        启用 IMU 前，请通过 Primebot APP 开启低层运动控制，并先将 Q1 平放在软垫上。
+      </p>
+      <div class="sim-live-dialog__actions">
+        <button type="button" data-live-connect>连接</button>
+        <button type="button" data-live-disconnect hidden>断开真机</button>
+        <button type="button" class="sim-live-dialog__secondary" data-live-close>关闭</button>
+      </div>
+    </div>
+  </dialog>
+
   <script type="importmap">
   {
     "imports": {
@@ -125,5 +166,6 @@
   }
   </script>
   <script type="module" src="js/official_sim.js?v=1"></script>
+  <script type="module" src="js/robot_telemetry.js?v=1"></script>
 </body>
 </html>
