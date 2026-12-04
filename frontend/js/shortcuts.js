@@ -7,9 +7,11 @@
      循环 x 次 —— 肚子里还能再放积木，最多两层。
    最上面那块「开始」是帽子，不可删也不参与执行：脚本从它下面那一行起跑。
 
-   编辑器是点调色板追加，不是拖拽：一块块往栈里接，落点永远只有一处，
-   不必在 500 宽的编辑页里追一条跟手的虚线。选中哪块，新块就接在它后面；
-   选中的是循环，新块进它肚子里 —— 这正是 Scratch 里把积木塞进循环嘴里的那一下。
+   编辑器是 Scratch 那种拖法：从右边调色板按住一枚积木拖进左边那条链，
+   落到哪一格由一条指示线说了算；拖进循环肚子里就是嵌套，拖出左边界就回到外层，
+   拖到底部的垃圾桶就是删除。已有的积木也能按住左侧那排点阵重新拎起来挪位置。
+   点按仍然保留 —— 点调色板追加到选中位置之后，点块身选中它，
+   这是触屏上唯一走得通的手势（面板要能滚动，不能从手指底下抢 touch-action）。
 
    执行是一条 async 链：动作等它自己的时长走完（读 getGestureInfo 的 duration），
    等待直接挂定时器，循环把肚子里那一段再跑 n 遍。每次新的触发都会掐掉上一条链
@@ -503,7 +505,11 @@
   var draft = newDraft();
 
   function newDraft() {
-    return {kind: 'action', blocks: [], sel: null, prompt: '', editing: null};
+    /* slot 是插入点：插进哪个循环的肚子（parent，null 表示根列表）的第几格。
+       以前用「选中哪块」间接表达落点，选中循环就等于插进它肚子里，选中末尾
+       只能靠一条「追加到末尾」的虚线按钮；现在积木之间的空隙本身就是插入点，
+       点哪一格就插哪一格，根的末尾、循环的第一格与最后一格都能直接点到 */
+    return {kind: 'action', blocks: [], slot: {parent: null, index: 0}, prompt: '', editing: null};
   }
 
   function editingId() { return draft.editing; }
@@ -531,19 +537,37 @@
     return null;
   }
 
-  /* 新块落在哪：没选中就接在根列表末尾；选中普通块就接在它后面；
-     选中循环就进它肚子里 —— 循环已经套了两层则不再往里塞 */
+  /* 插入点落到真实数组上：slot.parent 指向某个循环块，就插它的肚子；
+     指向 null 就是根列表。parent 被删掉、或 index 越界时收回可用范围 */
   function target() {
-    if (draft.sel) {
-      var hit = find(draft.blocks, draft.sel, 0);
-      if (hit) {
-        if (hit.block.k === 'repeat' && hit.depth < MAX_NEST) {
-          return {list: hit.block.body, index: hit.block.body.length, depth: hit.depth + 1};
-        }
-        return {list: hit.list, index: hit.index + 1, depth: hit.depth};
+    var s = draft.slot || {parent: null, index: 0};
+    var index = Math.max(0, s.index || 0);
+    if (s.parent) {
+      var hit = find(draft.blocks, s.parent, 0);
+      if (hit && hit.block.k === 'repeat') {
+        return {list: hit.block.body, index: Math.min(index, hit.block.body.length), depth: hit.depth + 1};
       }
     }
-    return {list: draft.blocks, index: draft.blocks.length, depth: 0};
+    return {list: draft.blocks, index: Math.min(index, draft.blocks.length), depth: 0};
+  }
+
+  /* 反查：这个数组是哪个循环的肚子 —— 空隙按钮只认得数组，写入 slot 时要换回 uid */
+  function parentOf(list) {
+    if (list === draft.blocks) return null;
+    var found = null;
+    (function walk(arr) {
+      arr.forEach(function (b) {
+        if (found || b.k !== 'repeat') return;
+        if (b.body === list) { found = b.uid; return; }
+        walk(b.body);
+      });
+    })(draft.blocks);
+    return found;
+  }
+
+  function setSlot(parent, index) {
+    draft.slot = {parent: parent || null, index: Math.max(0, index | 0)};
+    render();
   }
 
   function addBlock(kind) {
@@ -561,7 +585,8 @@
     var block = makeBlock(kind);
     block.uid = 'b' + (++seq);
     spot.list.splice(spot.index, 0, block);
-    draft.sel = block.uid;
+    /* 插入点跟在刚放下的那块后面，连着点按钮就是一条自上而下的链 */
+    draft.slot = {parent: parentOf(spot.list), index: spot.index + 1};
     render();
     var node = stack.querySelector('[data-uid="' + block.uid + '"]');
     if (node && node.scrollIntoView) {
@@ -572,8 +597,12 @@
   function removeBlock(uid) {
     var hit = find(draft.blocks, uid, 0);
     if (!hit) return;
+    var spot = target();
     hit.list.splice(hit.index, 1);
-    if (draft.sel === uid) draft.sel = null;
+    /* 插入点跟着数组动：删掉的是它所在循环，就退回根；删的是它前面那一块，
+       下标减一，落点仍然停在原来那一条缝上 */
+    if (draft.slot.parent === uid) draft.slot = {parent: null, index: 0};
+    else if (spot.list === hit.list && spot.index > hit.index) draft.slot.index -= 1;
     render();
   }
 
@@ -588,11 +617,24 @@
     }, 2200);
   }
 
-  function caret() {
-    var line = document.createElement('div');
-    line.className = 'prog__caret';
-    line.setAttribute('aria-hidden', 'true');
-    return line;
+  /* 空隙：两块之间那一格 8px 的缝，也是列表首尾的插入点。
+     平时几乎看不见，指上去浮出一条细线；当前落点那一格常亮成实线加圆头。
+     按钮只负责写 slot —— 具体插进哪个数组、第几格由 target() 反查 */
+  function gapEl(parent, index, active) {
+    var gap = document.createElement('button');
+    gap.type = 'button';
+    gap.className = 'prog__gap';
+    if (active) gap.classList.add('is-slot');
+    gap.setAttribute('aria-label', parent
+      ? tr('rail.left.prog.insert.in', '插入到循环里')
+      : tr('rail.left.prog.insert.here', '插入到这里'));
+    gap.addEventListener('click', function (event) {
+      event.stopPropagation();
+      /* 拖完松手补上来的那一下 click 不算数，别把刚放好的落点又挪走 */
+      if (Date.now() < swallowClickUntil) return;
+      setSlot(parent, index);
+    });
+    return gap;
   }
 
   function blockTag(kind) {
@@ -610,9 +652,11 @@
     return motions().map(function (m) { return {id: m.id, label: m.label}; });
   }
 
-  function renderBlock(block, depth) {
+  function renderBlock(block, depth, parentUid, index, isSel) {
     var wrap = document.createElement('div');
     wrap.className = 'prog__node';
+    wrap.dataset.uid = block.uid;
+    wrap.dataset.kind = block.k;
 
     var row = document.createElement('div');
     row.className = 'prog__b';
@@ -620,7 +664,7 @@
     row.dataset.uid = block.uid;
     row.setAttribute('role', 'listitem');
     row.setAttribute('tabindex', '0');
-    if (draft.sel === block.uid) {
+    if (isSel) {
       row.classList.add('is-sel');
       row.setAttribute('aria-current', 'true');
     }
@@ -630,6 +674,9 @@
     tag.className = 'prog__tag';
     tag.textContent = blockTag(block.k);
     row.appendChild(tag);
+    /* 没有单独的抓手表意了：整行（除了下拉框、数字框、删除钮）都能按住拖。
+       指针停在块身上就是 grab，按下去拎起来 —— 那几处控件自己会拦下 pointerdown，
+       所以调参数与拖积木不会互相抢 */
 
     if (block.k === 'motion' || block.k === 'mood') {
       var pick = document.createElement('select');
@@ -721,16 +768,17 @@
     });
     row.appendChild(del);
 
-    /* 点块身（不是里面的控件）= 选中它，下一块就从这儿接着长 */
+    /* 点块身（不是里面的控件）= 把插入点挪到它下面那一格，接着长就从这儿往下接 */
     row.addEventListener('click', function (event) {
       if (event.target.closest && event.target.closest('select, input, button')) return;
-      draft.sel = block.uid;
-      render();
+      if (Date.now() < swallowClickUntil) return;
+      setSlot(parentUid, index + 1);
     });
     row.addEventListener('focus', function () {
-      if (draft.sel === block.uid) return;
-      draft.sel = block.uid;
-      /* 只挪高亮、不重画：重画会把焦点从这一行上摘掉，键盘就没法接着走 */
+      var s = draft.slot || {};
+      if ((s.parent || null) === (parentUid || null) && s.index === index + 1) return;
+      /* 只挪插入点与高亮、不重画：重画会把焦点从这一行上摘掉，键盘就没法接着走 */
+      draft.slot = {parent: parentUid || null, index: index + 1};
       Array.prototype.forEach.call(stack.querySelectorAll('.prog__b.is-sel'), function (node) {
         node.classList.remove('is-sel');
         node.removeAttribute('aria-current');
@@ -744,24 +792,37 @@
     if (block.k === 'repeat') {
       var body = document.createElement('div');
       body.className = 'prog__body';
+      /* 拖放要按 DOM 反查数据数组：渲染时把这一层的数组和深度挂在容器上，
+         落点算出来就能直接 splice，不用再拿 index 去树里找一遍 */
+      body.__blocks = block.body;
+      body.__depth = depth + 1;
       wrap.appendChild(body);
-      renderList(block.body, body, depth + 1, draft.sel === block.uid);
-      if (!block.body.length && draft.sel !== block.uid) {
-        var empty = document.createElement('span');
-        empty.className = 'prog__void';
-        empty.textContent = tr('rail.left.prog.void', '空循环');
-        body.appendChild(empty);
-      }
+      renderList(block.body, body, depth + 1, block.uid);
+      /* C 形积木的底边：把循环肚子收口，一眼看出这块到哪里结束 */
+      var cap = document.createElement('div');
+      cap.className = 'prog__cap';
+      cap.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(cap);
     }
     return wrap;
   }
 
-  function renderList(list, host, depth, caretAtEnd) {
-    list.forEach(function (block) {
-      host.appendChild(renderBlock(block, depth));
-      if (draft.sel === block.uid && block.k !== 'repeat') host.appendChild(caret());
+  /* 一个列表 = 一串空隙与积木交替：缝 0、块 0、缝 1、块 1 …… 缝 n。
+     首尾两条缝就是列表的头与尾（根的末尾不再需要那条「追加到末尾」的按钮），
+     当前落点落在哪条缝上，哪条缝就亮成实线 */
+  function renderList(list, host, depth, parentUid) {
+    var spot = target();
+    var active = spot.list === list ? spot.index : -1;
+
+    if (!list.length) {
+      host.appendChild(gapEl(parentUid, 0, active === 0));
+      return;
+    }
+    list.forEach(function (block, i) {
+      if (i === 0) host.appendChild(gapEl(parentUid, 0, active === 0));
+      host.appendChild(renderBlock(block, depth, parentUid, i, active === i + 1));
+      host.appendChild(gapEl(parentUid, i + 1, active === i + 1));
     });
-    if (caretAtEnd) host.appendChild(caret());
   }
 
   function renderMeta() {
@@ -772,8 +833,8 @@
     var prefix = draft.editing ? tr('rail.left.prog.editing', '编辑中 · ') : '';
     var n = countBlocks(draft.blocks);
     if (!n) {
-      progMeta.textContent = prefix + tr('rail.left.prog.hint',
-        '点下面的按钮加积木；选中一块，新块接在它后面，选中循环则放进它里面');
+      /* 空列表时不再挂操作提示，把这一行留空 */
+      progMeta.textContent = '';
       return;
     }
     progMeta.textContent = prefix + tr('rail.left.prog.meta', '{n} 块 · 预计 {s}s')
@@ -793,29 +854,24 @@
     var root = document.createElement('div');
     root.className = 'prog__list';
     root.setAttribute('role', 'list');
+    root.__blocks = draft.blocks;
+    root.__depth = 0;
     stack.appendChild(root);
-    renderList(draft.blocks, root, 0, !draft.sel);
+    renderList(draft.blocks, root, 0, null);
 
-    if (!draft.blocks.length) {
-      var empty = document.createElement('p');
-      empty.className = 'prog__empty';
-      empty.textContent = tr('rail.left.prog.empty', '还没有积木');
-      root.appendChild(empty);
-    } else {
-      /* 选中循环时落点只会在它肚子里转 —— 想往外接一块，得有个明说的出口。
-         这一行就是「回到最外层末尾」：点它等于把落点交回根列表末尾 */
-      var tail = document.createElement('button');
-      tail.type = 'button';
-      tail.className = 'prog__tail';
-      if (!draft.sel) tail.classList.add('is-on');
-      tail.textContent = tr('rail.left.prog.tail', '追加到末尾');
-      tail.addEventListener('click', function () {
-        if (!draft.sel) return;
-        draft.sel = null;
-        render();
-      });
-      stack.appendChild(tail);
-    }
+    /* 拖拽用的两件家具：落点指示线跟着指针走，垃圾桶只在拖起来时才现身 */
+    var slotLine = document.createElement('div');
+    slotLine.className = 'prog__slot';
+    slotLine.setAttribute('aria-hidden', 'true');
+    stack.appendChild(slotLine);
+
+    var bin = document.createElement('div');
+    bin.className = 'prog__trash';
+    bin.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M4 7h16M9 7V5h6v2M6.5 7l1 13h9l1-13"/></svg>' +
+      '<span></span>';
+    bin.lastChild.textContent = tr('rail.left.prog.trash', '拖到这里删除');
+    stack.appendChild(bin);
 
     renderMeta();
     if (submitLabel) {
@@ -824,6 +880,249 @@
         : tr('rail.left.add', 'Add');
     }
   }
+
+  /* —— 拖拽：Scratch 式的手感 ——
+     按在调色板的胶囊上往外拖，或者按住已有的积木拖走，落点由一条指示线说了算：
+     线落在两块之间就当插入，落进循环肚子里就是嵌套，拖到垃圾桶就是删除。
+     这里不用 HTML5 drag&drop —— 它拖起来的是浏览器那张半透明快照，放下之前
+     也读不到指针相对每块积木的位置，做不出「贴到哪一格」。
+     触屏仍只保留点按追加：面板本身要能滚动，从手指底下抢走 touch-action
+     会把整个编辑页锁死，得不偿失。 */
+
+  var drag = null;              /* {kind, uid, origin, x0, y0, active, ghost, slot} */
+  var swallowClickUntil = 0;    /* 拖完松手会再补一个 click，别让它顺手又追加一块 */
+
+  function progRoot() { return edit.querySelector('.prog'); }
+
+  function blockNodes(list) {
+    return Array.prototype.filter.call(list.children, function (node) {
+      return node.classList && node.classList.contains('prog__node');
+    });
+  }
+
+  function nodeOf(uid) {
+    return stack.querySelector('.prog__node[data-uid="' + uid + '"]');
+  }
+
+  /* 所有能接积木的容器：根列表 + 每个循环的肚子 */
+  function dropLists() {
+    var out = [];
+    var root = stack.querySelector('.prog__list');
+    if (root && root.__blocks) out.push(root);
+    Array.prototype.forEach.call(stack.querySelectorAll('.prog__body'), function (body) {
+      if (body.__blocks) out.push(body);
+    });
+    return out;
+  }
+
+  function makeGhost(kind, row) {
+    var ghost = document.createElement('div');
+    ghost.className = 'prog__ghost';
+    ghost.dataset.kind = kind;
+    var text = blockTag(kind);
+    if (row) {
+      var pick = row.querySelector('.prog__pick');
+      if (pick && pick.selectedIndex >= 0) {
+        text = pick.options[pick.selectedIndex].textContent;
+      }
+    }
+    ghost.textContent = text;
+    document.body.appendChild(ghost);
+    return ghost;
+  }
+
+  function moveGhost(event) {
+    if (!drag.ghost) return;
+    drag.ghost.style.left = (event.clientX + 14) + 'px';
+    drag.ghost.style.top = (event.clientY - 14) + 'px';
+    /* 拖到编辑区上下沿时替用户滚一下：链长了以后不可能靠一次拖直接到底。
+       积木栈自己是滚动区（面板 1.25 倍之后它才拿到那块高度），靠近它的上下沿
+       就先滚它；栈已经到头了，再让外层字段区跟着滚 */
+    var scrollers = [stack, edit.querySelector('.edit__fields')];
+    for (var i = 0; i < scrollers.length; i += 1) {
+      var scroller = scrollers[i];
+      if (!scroller) continue;
+      var rect = scroller.getBoundingClientRect();
+      var step = 0;
+      if (event.clientY < rect.top + 40) step = -12;
+      else if (event.clientY > rect.bottom - 40) step = 12;
+      if (!step) continue;
+      var before = scroller.scrollTop;
+      scroller.scrollTop += step;
+      if (scroller.scrollTop !== before) return;
+    }
+  }
+
+  function activateDrag(event) {
+    var row = drag.origin && drag.origin.classList.contains('prog__b') ? drag.origin : null;
+    drag.active = true;
+    drag.ghost = makeGhost(drag.kind, row);
+    var root = progRoot();
+    if (root) root.classList.add('is-dragging');
+    if (row) row.classList.add('is-source');
+    moveGhost(event);
+  }
+
+  /* 找最近的落点：逐个容器量出每一格的上沿，取离指针最近的那格。
+     指针离积木区太远就不认 —— 松开等于取消，而不是悄悄接到末尾 */
+  function computeSlot(x, y) {
+    var bounds = stack.getBoundingClientRect();
+    if (y < bounds.top - 32 || y > bounds.bottom + 48) return null;
+    var best = null;
+    dropLists().forEach(function (list) {
+      if (drag.uid) {
+        var src = nodeOf(drag.uid);
+        /* 不能把一块循环塞进它自己的肚子里 */
+        if (src && (list === src || src.contains(list))) return;
+      }
+      var rect = list.getBoundingClientRect();
+      if (x < rect.left - 28 || x > rect.right + 28) return;
+      var nodes = blockNodes(list);
+      var marks = [];
+      if (!nodes.length) {
+        marks.push({index: 0, y: rect.top + 1});
+      } else {
+        nodes.forEach(function (node, i) {
+          var box = node.getBoundingClientRect();
+          if (i === 0) marks.push({index: 0, y: box.top});
+          marks.push({index: i + 1, y: box.bottom + 1});
+        });
+      }
+      marks.forEach(function (mark) {
+        var dist = Math.abs(mark.y - y);
+        var depth = list.__depth || 0;
+        if (!best || dist < best.dist - 1 ||
+            (dist < best.dist + 1 && depth > (best.list.__depth || 0))) {
+          best = {list: list, index: mark.index, y: mark.y, dist: dist};
+        }
+      });
+    });
+    return best;
+  }
+
+  function binRect() {
+    var bin = stack.querySelector('.prog__trash');
+    return bin ? bin.getBoundingClientRect() : null;
+  }
+
+  function overBin(x, y) {
+    var rect = binRect();
+    if (!rect) return false;
+    return x >= rect.left - 6 && x <= rect.right + 6 && y >= rect.top - 6 && y <= rect.bottom + 6;
+  }
+
+  function showSlot(slot, x, y) {
+    var line = stack.querySelector('.prog__slot');
+    if (line) {
+      if (!slot) {
+        line.classList.remove('is-on');
+      } else {
+        var base = stack.getBoundingClientRect();
+        var rect = slot.list.getBoundingClientRect();
+        line.style.top = (slot.y - base.top - 1) + 'px';
+        line.style.left = (rect.left - base.left + 2) + 'px';
+        line.style.width = Math.max(24, rect.width - 4) + 'px';
+        line.dataset.kind = drag.kind;
+        line.classList.add('is-on');
+      }
+    }
+    var bin = stack.querySelector('.prog__trash');
+    if (bin) bin.classList.toggle('is-hot', overBin(x, y));
+  }
+
+  function finishDrag() {
+    if (drag && drag.ghost) drag.ghost.remove();
+    var root = progRoot();
+    if (root) root.classList.remove('is-dragging');
+    var bin = stack.querySelector('.prog__trash');
+    if (bin) bin.classList.remove('is-hot');
+    var line = stack.querySelector('.prog__slot');
+    if (line) line.classList.remove('is-on');
+    swallowClickUntil = Date.now() + 320;
+    drag = null;
+  }
+
+  function applyDrop(slot, x, y) {
+    var toBin = overBin(x, y);
+
+    if (drag.uid) {
+      var hit = find(draft.blocks, drag.uid, 0);
+      if (!hit) return;
+      if (toBin) { removeBlock(drag.uid); return; }
+      if (!slot) return;
+      /* 落在自己原来的位置：左边一格或右边一格都等于没动 */
+      if (slot.list === hit.list && (slot.index === hit.index || slot.index === hit.index + 1)) return;
+      var index = slot.index;
+      hit.list.splice(hit.index, 1);
+      if (slot.list === hit.list && index > hit.index) index -= 1;
+      slot.list.__blocks.splice(index, 0, hit.block);
+      /* 落点跟着被放到新位置的这块走，接着点按钮就往下接 */
+      draft.slot = {parent: parentOf(slot.list), index: index + 1};
+      render();
+      return;
+    }
+
+    if (toBin || !slot) return;
+    if (countBlocks(draft.blocks) >= MAX_BLOCKS) {
+      warn(tr('rail.left.prog.full', '最多 40 块，删掉一块再加'));
+      return;
+    }
+    if (drag.kind === 'repeat' && (slot.list.__depth || 0) >= MAX_NEST) {
+      warn(tr('rail.left.prog.deep', '循环最多套两层'));
+      return;
+    }
+    var block = makeBlock(drag.kind);
+    block.uid = 'b' + (++seq);
+    slot.list.__blocks.splice(slot.index, 0, block);
+    draft.slot = {parent: parentOf(slot.list), index: slot.index + 1};
+    render();
+  }
+
+  /* 按下的那一刻只记候选，动过 6px 才算拖 —— 否则一次普通的点按也会被当成拖拽，
+     点按追加与点块选中这两个既有手势就全废了 */
+  document.addEventListener('pointerdown', function (event) {
+    if (event.pointerType === 'touch') return;
+    if (typeof event.button === 'number' && event.button !== 0) return;
+    var add = event.target.closest && event.target.closest('[data-prog-add]');
+    var row = event.target.closest && event.target.closest('.prog__b');
+    if (add) {
+      drag = {
+        kind: add.dataset.progAdd, uid: '', origin: add,
+        x0: event.clientX, y0: event.clientY, active: false, ghost: null, slot: null,
+      };
+      return;
+    }
+    if (row && !event.target.closest('select, input, button')) {
+      drag = {
+        kind: row.dataset.kind, uid: row.dataset.uid, origin: row,
+        x0: event.clientX, y0: event.clientY, active: false, ghost: null, slot: null,
+      };
+    }
+  });
+
+  window.addEventListener('pointermove', function (event) {
+    if (!drag) return;
+    if (!drag.active) {
+      if (Math.abs(event.clientX - drag.x0) + Math.abs(event.clientY - drag.y0) < 6) return;
+      activateDrag(event);
+    }
+    event.preventDefault();
+    moveGhost(event);
+    drag.slot = computeSlot(event.clientX, event.clientY);
+    showSlot(drag.slot, event.clientX, event.clientY);
+  });
+
+  window.addEventListener('pointerup', function (event) {
+    if (!drag) return;
+    if (!drag.active) { drag = null; return; }
+    applyDrop(drag.slot, event.clientX, event.clientY);
+    finishDrag();
+  });
+
+  window.addEventListener('pointercancel', function () {
+    if (drag && drag.active) finishDrag();
+    else drag = null;
+  });
 
   function setKind(kind) {
     draft.kind = kind === 'dialog' ? 'dialog' : 'action';
@@ -848,10 +1147,12 @@
 
   function startEdit(rec) {
     stopRun();
+    var blocks = rec.type === 'action' ? cloneBlocks(rec.blocks) : [];
     draft = {
       kind: rec.type,
-      blocks: rec.type === 'action' ? cloneBlocks(rec.blocks) : [],
-      sel: null,
+      blocks: blocks,
+      /* 编辑已有卡片时插入点先落在末尾，接着添就是往后接，不会插进旧的中间 */
+      slot: {parent: null, index: blocks.length},
       prompt: rec.prompt || '',
       editing: rec.id,
     };
@@ -954,7 +1255,11 @@
   });
 
   edit.querySelectorAll('[data-prog-add]').forEach(function (btn) {
-    btn.addEventListener('click', function () { addBlock(btn.dataset.progAdd); });
+    btn.addEventListener('click', function () {
+      /* 刚拖完松手补上来的那一下 click 不算数，不然会多出一块 */
+      if (Date.now() < swallowClickUntil) return;
+      addBlock(btn.dataset.progAdd);
+    });
   });
 
   if (submit) submit.addEventListener('click', commit);

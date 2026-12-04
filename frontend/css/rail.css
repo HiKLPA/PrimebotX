@@ -15,9 +15,9 @@
   display:flex;
   z-index:20;
   width:var(--rail-w);
-  /* 过渡只剩宽度：位移与缩放的自定义属性交给 GSAP 逐帧写，
+  /* 过渡只剩宽度与编辑页那档高度：位移与缩放的自定义属性交给 GSAP 逐帧写，
      再挂 CSS 过渡会把每帧的弹性值二次缓动，弹跳就被抹平了 */
-  transition:width .3s var(--ease);
+  transition:width .3s var(--ease), height .3s var(--ease);
   /* 开合时的形变（STRCAT 同款弹性）：整块栏体从 1 撑到 1.03 再收回 1，
      起点就是原大小，不先压窄。原点贴住栏根（左栏 0%、右栏 100%），
      鼓起时朝屏幕内侧，边界不动、不会顶出视口 */
@@ -31,6 +31,18 @@
 .rail--left{left:var(--edge)}
 .rail--right{right:var(--edge); transform-origin:100% 50%; --side:-1}
 .rail.is-open{width:min(var(--rail-expanded), calc(100vw - var(--edge) * 2))}
+/* 右栏切到编辑页时整块栏体长到 1.25 倍（512 → 640）：积木栈是这一页的主体，
+   多出来的这一截直接给它。栏体是 top:50% + translateY(-50%)，高度一变就上下
+   对称撑开，图标列与面板一起变长，不需要另调定位。
+   必须连 .is-open 一起判断：收起面板时 close() 只摘 is-open、不清 data-view，
+   少了这个条件，编辑页收起后栏体仍会停在 640，下一次展开别的页也退不回来。
+   视口不够高时按可用高度收口，上下各留 --edge 与一格呼吸，栏体不会顶出屏幕。
+   只在桌面宽度生效 —— 窄屏那档栏体贴底横排、--rail-h 是 auto，calc 会失效 */
+@media (min-width:641px){
+  .rail--right.is-open:has([data-panel-body][data-view="edit"]){
+    height:min(var(--rail-h-edit), calc(100vh - var(--edge) * 2 - 24px));
+  }
+}
 
 /* 栏体表面：承载底色与圆角，层级高于箭头，箭头被压在下面 */
 .rail__surface{
@@ -725,7 +737,6 @@ body:has(.rail--right.is-open) .rail__toggle[data-rail="right"]{
   position:relative;   /* 上下两条雾化遮罩的定位基准 */
   --frost-h:32px;     /* 渐隐段的长度：越高压着的内容越多、化开的行程也越长 */
   --frost-head:16px;  /* 平台段：这一段是满浓度，之后才开始化开 */
-  --frost-blur:16px;  /* 遮罩的模糊半径，与面板自身的 --blur 同量级 */
   --frost-a:.9;       /* 雾带最上沿的染色浓度；往下递减，0 为全透 */
   /* 雾带越过面板顶/底内沿的余量。贴边放置时，backdrop-filter 的采样区正好被面板
      边界切断，最外侧 1px 只能采到半个核，模糊不到位，读起来就是面板边和雾带之间
@@ -914,14 +925,9 @@ body:has(.rail--right.is-open) .rail__toggle[data-rail="right"]{
   --frost-head:0px;
   --frost-h:48px;
 }
-/* 模糊层：前 18% 满强度，之后 smoothstep 放到 0 ——
-   起步和落点斜率都接近 0，卡片是从雾里慢慢解析出来的，不是被一刀切开。
-   mask 只做透明度，不改颜色 */
-.frost::before{
-  content:''; position:absolute; inset:0;
-  -webkit-backdrop-filter:blur(var(--frost-blur));
-  backdrop-filter:blur(var(--frost-blur));
-  /* 这里**不能**加 transform:translateZ(0) / will-change:transform。
-     提成独立合成层后 Chrome 会把这条伪元素的 backdrop 采样掐掉 —— 只剩染色、
-     模糊完全不发生 */
-}
+/* 雾带不再挂 backdrop-filter。原因不是性能，是 Chrome 不肯让遮罩管住模糊：
+   元素（或它的任一祖先）一旦有 mask，backdrop-filter 的采样就被整个掐掉或
+   直接按矩形铺满 —— 前者等于没模糊，后者是一条边缘生硬的灰方块，正是
+   「渐变模糊遮罩变成一个灰块」的来源。雾带的可见部分本来就压到 .9 浓度的
+   染色之下，模糊只剩一成透出来，去掉之后观感几乎不变，而渐隐重新变成
+   一条干净的曲线：浓度由下面的染色渐变单独负责，谁也不受谁影响。 */

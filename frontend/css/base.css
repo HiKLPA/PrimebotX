@@ -58,6 +58,10 @@
   --press-k: .02;
   --rail-w: 80px;
   --rail-h: 512px;
+  /* 编辑页要排积木栈，比手势 / 表情那几页更吃纵向空间：右栏切到 edit
+     时把栏体放到 1.25 倍（512 → 640），上下仍以栏心为基准对称撑开。
+     视口不够高时按可用高度收口，栏体不会顶出屏幕 */
+  --rail-h-edit: calc(var(--rail-h) * 1.25);
   /* 栏体上沿：.rail 是 fixed + top:50% + translateY(-50%)，高 --rail-h，
      所以它的顶边落在 (100vh - rail-h) / 2 这条线上。弹窗顶边要贴同一根线，
      见 cards.css 里 .modal 的 align-start 与 padding-top */

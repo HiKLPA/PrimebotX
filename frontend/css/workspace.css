@@ -33,9 +33,16 @@ html[lang="zh-CN"] .model-view__title,
 html[lang="zh-CN"] .rail__title,
 html[lang="zh-CN"] .skin-view__title,
 html[lang="zh-CN"] .sc-group__title{
-  font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;
+  /* 本机装的 Noto Sans SC 是可变字体（NotoSansSC-VF），它的默认实例是
+     Thin（wght 100），族名却仍叫 Noto Sans SC。只写 font-weight:500 时，
+     新版 Chrome 会把这个默认实例直接拿来用、再合成一点点粗，中文标题就
+     成了「400 的骨架 + 一点假粗」，比英文页那几枚细一截。
+     显式写一遍变化轴，标题才真的落在 Medium 上；没有可变字体的机器
+     （系统里只有良品静态字重）会忽略这行，仍按 font-weight 取字面。 */
+  font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
   font-size:22px;
   font-weight:500;
+  font-variation-settings:"wght" 500;
   line-height:1.15;
   letter-spacing:.01em;
 }

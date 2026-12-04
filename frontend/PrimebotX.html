@@ -743,7 +743,8 @@
       <!-- 编辑页：右栏 Edit 钮把本面板切到 data-view="edit" 时出现。
            名字与简介照旧；类型决定下半页是什么 ——
            Action 给一块 Scratch 式积木栈（开始是固定的帽子块，往下是动作 / 表情 /
-           等待 / 循环四类块，点调色板追加，选中某块则新块接在它后面、选中循环就进它里面），
+           等待 / 循环四类块。块与块之间是一条可点的缝，点哪条缝就把插入点放在哪儿，
+           循环的肚子与根列表的首尾都有这条缝；再点调色板就在那一格插一块），
            Dialog 只留一句提问。提交后追加到对应组末尾，编号自动续；
            积木的渲染、执行与持久化都在 js/shortcuts.js -->
       <div class="rail__view rail__view--edit" data-rail-view="edit">
@@ -762,16 +763,20 @@
                 </button>
               </div>
             </div>
-            <label class="edit__field">
-              <span class="edit__lab" data-i18n="rail.left.name">Name</span>
-              <input class="edit__input" data-edit-name type="text" placeholder="Enter…"
-                     maxlength="24" autocomplete="off" data-i18n-placeholder="rail.left.name.ph">
-            </label>
-            <label class="edit__field">
-              <span class="edit__lab" data-i18n="rail.left.intro">Intro</span>
-              <input class="edit__input" data-edit-brief type="text" placeholder="Enter…"
-                     maxlength="40" autocomplete="off" data-i18n-placeholder="rail.left.intro.ph">
-            </label>
+            <!-- 名称与简介并排一行：两个字段都是单行输入，竖着排会白占一行高度，
+                 而下面的积木栈才是这一页真正要用的空间 -->
+            <div class="edit__pair">
+              <label class="edit__field">
+                <span class="edit__lab" data-i18n="rail.left.name">Name</span>
+                <input class="edit__input" data-edit-name type="text" placeholder="Enter…"
+                       maxlength="24" autocomplete="off" data-i18n-placeholder="rail.left.name.ph">
+              </label>
+              <label class="edit__field">
+                <span class="edit__lab" data-i18n="rail.left.intro">Intro</span>
+                <input class="edit__input" data-edit-brief type="text" placeholder="Enter…"
+                       maxlength="40" autocomplete="off" data-i18n-placeholder="rail.left.intro.ph">
+              </label>
+            </div>
 
             <!-- 积木栈：开始那块由脚本一起画，这里只留一个空壳当挂载点。
                  栈是纵向流、可以一直长，滚动交给外面的 .edit__fields -->

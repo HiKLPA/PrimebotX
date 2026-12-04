@@ -60,7 +60,14 @@
   margin:0 calc(-1 * var(--panel-pad));
   padding:0 var(--panel-pad) 16px;
 }
-.edit__field{display:flex; flex-direction:column; gap:8px}
+.edit__field{display:flex; flex-direction:column; gap:8px; min-width:0}
+/* 名称与简介并一行：两枚都是单行输入，竖排等于白占一整行高度。
+   两列等分、间隔 8，与类型胶囊那一条同一套节奏；窄到放不下时（比如窄屏），
+   各自的最小宽度仍能撑住，字不会被压成两个字换行 —— 输入框本身是 100% 宽 */
+.edit__pair{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px}
+/* 积木区吃掉字段区剩下的高度：面板 1.25 倍之后多出来的那一截落在栈上，
+   而不是被字段区的 16 间距分掉。min-height:0 让它在窗口压矮时也能收 */
+[data-edit-program]{flex:1 1 auto; min-height:0}
 .edit__lab{
   font-size:var(--fs-14); line-height:1; letter-spacing:.2px;
   color:var(--text-secondary);
@@ -2039,187 +2046,366 @@ body:has(.modal[aria-hidden="false"]) .stage-chat{visibility:hidden}
    48 输入 + 16 底距 + 8 呼吸 */
 .rail__view--chat .assistant-chat__log{padding-bottom:72px}
 
-/* ── 积木栈：编辑页的流程编排 ───────────────────────────────
-   形状上只留 Scratch 最要紧的两条识别特征：顶上那块圆肩的帽子（开始），
-   和循环肚子左边那道竖线 —— 一眼看得出哪些积木是套在里面的。
-   颜色仍按系列色分：动作走绿、表情走蓝、等待走粉、循环走主题色，
-   只上到左耳、标签和描边上，卡面还是那支 --card，深浅两套主题都不用另配 */
-/* 编辑页是 488 宽（面板 520 减两侧内边距），一行积木铺满会显得空，
-   所以把调色板挪到右边做一列、积木栈自己吃剩下的宽度 ——
-   左边长积木、右边点按钮，手不用在两个区域之间来回扫。
-   统计那行横跨两列，给整块收口 */
+/* ── 积木栈：编辑页的 Scratch 式编排 ───────────────────────
+   形状照 Scratch 那三件套来：顶上圆肩的帽子（开始）、每块上沿一道凹槽
+   配上一块下沿的凸榫、循环是 C 形（头 + 肚子 + 底边）。
+   凹槽用 clip-path 从块身上切掉一道 24×4 的口子，上一块的凸榫正好填进去，
+   一列积木就连成了一条链，而不是四张卡并排躺着。
+   颜色按类型实底填充：动作绿、表情蓝、等待粉、循环青，
+   字一律反白 —— 这些系列色本身够深，反白在深浅两套主题下都读得清 */
+.prog,
+.prog__ghost{
+  /* 四类积木的实底。都往深里压了一点：反白字要够对比度，
+     循环用的青是把主题薄荷压暗后的颜色，和动作的绿拉开距离。
+     幽灵块挂在 body 上、跑出了 .prog 的继承链，所以这条选择器要带上它 */
+  --prog-motion: color-mix(in srgb, var(--series-green-light) 92%, #0f241f);
+  --prog-mood:   color-mix(in srgb, var(--series-blue-light) 94%, #0b1430);
+  --prog-wait:   color-mix(in srgb, var(--series-pink-light) 92%, #2a0a14);
+  --prog-repeat: color-mix(in srgb, var(--theme) 46%, #12312c);
+  --prog-ink:    #fafafa;
+  --prog-notch:  16px;          /* 凹槽左沿到块左边的距离 */
+}
+/* 编排区：积木栈独占一行宽度，调色板从右侧那一列挪到栈上方横着排。
+   原来是「左边栈 + 右边 116 宽的按钮列」，栈只剩 350 上下，一块带下拉的
+   积木写满就挤；调色板横排之后四枚按钮仍是一行，栈却拿到整幅 488 的宽度。
+   栈自己撑满剩余高度（面板切到编辑页时长到 1.25 倍，多出的那截就落在这里），
+   统计行压在最底下 */
 .prog{
   display:grid;
-  grid-template-columns:minmax(0,1fr) 128px;
-  grid-template-areas:"stack palette" "meta meta";
-  gap:12px 16px;
-  align-items:start;
-  min-width:0;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr) auto;
+  grid-template-areas:"palette" "stack" "meta";
+  gap:8px;
+  align-items:stretch;
+  flex:1 1 auto;
+  min-width:0; min-height:0;
 }
-.prog__stack{grid-area:stack; display:flex; flex-direction:column; gap:6px; min-width:0}
+/* 栈自己就是滚动区：链长了在画布里滚，不带着上面的名称/简介一起走。
+   滚动条不画（靠拖动与滚轮），与面板其它滚动区同一套 */
+.prog__stack{
+  grid-area:stack; position:relative;
+  /* 间距全部交给列表里的空隙按钮：帽子与首块之间也有一条同样的缝。
+     这里再留 flex gap 会叠加出「帽子到首块 13px、块到块 8px」的两种节奏 */
+  display:flex; flex-direction:column; gap:0;
+  min-width:0; min-height:0;
+  overflow-x:clip; overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:none;
+}
+.prog__stack::-webkit-scrollbar{width:0; height:0}
+/* 拖拽期间整块区域不再选中文字，指针也换成拎着的形状 */
+.prog.is-dragging .prog__stack{cursor:grabbing}
+.prog.is-dragging{user-select:none; -webkit-user-select:none}
 
 /* 帽子：上圆下方，绿色实底。不可删、不可选，只是告诉你「脚本从这里开始」 */
 .prog__hat{
-  align-self:flex-start;
-  padding:5px 14px 4px;
-  border-radius:12px 12px 5px 5px;
-  corner-shape:superellipse(1.1);
-  background:var(--series-green-light);
-  color:var(--text-invert);
-  font-size:var(--fs-12); line-height:1.2; letter-spacing:.4px;
-}
-
-.prog__list{display:flex; flex-direction:column; gap:6px; min-width:0}
-
-/* 一块积木：左耳一小段系列色，标签跟着它上色，右边是控件与删除 */
-.prog__b{
-  --bk:var(--series-green-light);
   position:relative;
-  display:flex; align-items:center; gap:6px;
-  min-height:32px; padding:4px 6px 4px 0;
-  border-radius:10px;
+  align-self:flex-start;
+  padding:6px 16px 8px;
+  border-radius:8px 8px 0 0;
   corner-shape:superellipse(1.1);
-  background:var(--card);
-  box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--bk) 26%, transparent);
-  cursor:pointer;
-  transition:box-shadow .12s linear;
+  background:var(--prog-motion);
+  color:var(--prog-ink);
+  font-size:var(--fs-12); line-height:1.2; letter-spacing:.5px;
 }
-.prog__b::before{
-  content:''; position:absolute; left:0; top:8px; bottom:8px;
-  width:3px; border-radius:0 3px 3px 0;
-  corner-shape:superellipse(1.1);
-  background:var(--bk);
+.prog__hat::after{
+  content:''; position:absolute; left:var(--prog-notch); bottom:-4px;
+  width:24px; height:4px; border-radius:0 0 4px 4px;
+  background:inherit;
 }
-.prog__b[data-kind="mood"]{--bk:var(--series-blue-light)}
-.prog__b[data-kind="wait"]{--bk:var(--series-pink-light)}
-.prog__b[data-kind="repeat"]{--bk:var(--theme-dark)}
-/* 选中的那一块：描边换成实色，外面再罩一圈淡光。
-   下一块积木就落在这里 —— 落点由 .prog__caret 那根短线指着 */
-.prog__b.is-sel{
-  box-shadow:
-    inset 0 0 0 1px var(--bk),
-    0 0 0 3px color-mix(in srgb, var(--bk) 16%, transparent);
-}
-.prog__b:focus-visible{outline:2px solid var(--bk); outline-offset:2px}
 
+/* 列表里不再留 flex gap：块与块之间的 8px 由空隙按钮自己占住，
+   这样那 8px 既保持链式凹槽的视觉间距，又是一个能点的插入位 */
+.prog__list{display:flex; flex-direction:column; gap:0; min-width:0}
+
+/* 一块积木：整块实底，上沿切出凹槽，文字反白，控件做成半透明白片 */
+/* 积木只占编排区一半宽：一整条摊满 488 时，短积木看起来像块横条，
+   右侧一半空白反而更乱。左对齐排成半宽的一列，链的形状更像 Scratch。
+   循环肚子里的块反过来吃满 —— 那一层已经缩过一次，再砍一半就放不下控件了 */
+.prog__node{position:relative; min-width:0; width:50%}
+.prog__body .prog__node{width:100%}
+.prog__b{
+  --bk:var(--prog-motion);
+  position:relative;
+  display:flex; align-items:center; gap:8px;
+  min-width:0;
+  min-height:36px; padding:4px 8px;
+  background:var(--bk);
+  color:var(--prog-ink);
+  /* 四角 8px 圆角：clip-path 一旦上阵，border-radius 就被它盖掉了，
+     所以圆角得用几段折线自己描出来（半径 8 取 22.5°/45°/67.5° 三点，
+     肉眼已经看不出折角）。上沿凹槽夹在圆角之间，起点 16 让得开 */
+  clip-path:polygon(
+    0 8px,
+    0.609px 4.938px,
+    2.343px 2.343px,
+    4.938px 0.609px,
+    8px 0,
+    var(--prog-notch) 0,
+    var(--prog-notch) 4px,
+    calc(var(--prog-notch) + 24px) 4px,
+    calc(var(--prog-notch) + 24px) 0,
+    calc(100% - 8px) 0,
+    calc(100% - 4.938px) 0.609px,
+    calc(100% - 2.343px) 2.343px,
+    calc(100% - 0.609px) 4.938px,
+    100% 8px,
+    100% calc(100% - 8px),
+    calc(100% - 0.609px) calc(100% - 4.938px),
+    calc(100% - 2.343px) calc(100% - 2.343px),
+    calc(100% - 4.938px) calc(100% - 0.609px),
+    calc(100% - 8px) 100%,
+    8px 100%,
+    4.938px calc(100% - 0.609px),
+    2.343px calc(100% - 2.343px),
+    0.609px calc(100% - 4.938px),
+    0 calc(100% - 8px)
+  );
+  cursor:grab;
+  transition:filter .12s linear;
+}
+/* 下沿的凸榫：填进下一块那道凹槽里。放在 wrap 上，块身被 clip-path 裁过，
+   伪元素挂在块身上也会一起被裁掉 */
+.prog__node::after{
+  content:''; position:absolute; left:var(--prog-notch); bottom:-4px;
+  width:24px; height:4px; border-radius:0 0 4px 4px;
+  background:var(--bk, var(--prog-motion));
+  pointer-events:none;
+}
+.prog__node[data-kind="motion"]{--bk:var(--prog-motion)}
+.prog__node[data-kind="mood"]{--bk:var(--prog-mood)}
+.prog__node[data-kind="wait"]{--bk:var(--prog-wait)}
+.prog__node[data-kind="repeat"]{--bk:var(--prog-repeat)}
+.prog__b[data-kind="mood"]{--bk:var(--prog-mood)}
+.prog__b[data-kind="wait"]{--bk:var(--prog-wait)}
+.prog__b[data-kind="repeat"]{--bk:var(--prog-repeat)}
+/* 循环的头要和下面的脊柱接上：头左下有 8px 圆角的话，竖着那根 8px 脊柱
+   顶端就会在 x 0–8 这一段露出一个三角缺口，C 形看起来是断的。
+   所以这一角单独收成直角，其余三角仍是 8px 圆角 */
+.prog__b[data-kind="repeat"]{
+  clip-path:polygon(
+    0 8px,
+    0.609px 4.938px,
+    2.343px 2.343px,
+    4.938px 0.609px,
+    8px 0,
+    var(--prog-notch) 0,
+    var(--prog-notch) 4px,
+    calc(var(--prog-notch) + 24px) 4px,
+    calc(var(--prog-notch) + 24px) 0,
+    calc(100% - 8px) 0,
+    calc(100% - 4.938px) 0.609px,
+    calc(100% - 2.343px) 2.343px,
+    calc(100% - 0.609px) 4.938px,
+    100% 8px,
+    100% calc(100% - 8px),
+    calc(100% - 0.609px) calc(100% - 4.938px),
+    calc(100% - 2.343px) calc(100% - 2.343px),
+    calc(100% - 4.938px) calc(100% - 0.609px),
+    calc(100% - 8px) 100%,
+    0 100%
+  );
+}
+/* 选中的那一块：只把本体提亮一档，外圈不再描边。
+   插入位依然由它下面那条亮起的空隙标出 */
+.prog__b.is-sel{filter:brightness(1.08)}
+.prog__b:focus-visible{outline:none}
+/* 正在拖的那块原地留个淡影，让人知道它从哪儿被拎起来的 */
+.prog__b.is-source{opacity:.38}
+
+/* 反白之后标签不再是「彩色小字」，而是块名：亮一档的白、稍微收窄字距 */
 .prog__tag{
   flex:0 0 auto;
-  padding-left:10px;
-  font-size:var(--fs-12); line-height:1; letter-spacing:.2px;
-  color:var(--bk);
+  font-size:var(--fs-12); line-height:1; letter-spacing:.3px;
+  color:color-mix(in srgb, var(--prog-ink) 82%, transparent);
 }
+/* 控件一律做成半透明白片：底是实色块，再铺一层白才看得出「这里可以点」 */
 .prog__pick{
   flex:1 1 auto; min-width:0;
-  height:24px; padding:0 2px;
+  height:28px; padding:0 4px;
   border:0; border-radius:6px;
   corner-shape:superellipse(1.1);
-  background:transparent;
-  color:var(--text-primary);
+  background:color-mix(in srgb, var(--prog-ink) 20%, transparent);
+  color:var(--prog-ink);
   font-family:inherit; font-weight:var(--fw); font-size:var(--fs-12); letter-spacing:.2px;
   cursor:pointer;
 }
-.prog__pick:focus{outline:1px solid var(--bk); outline-offset:0}
+.prog__pick:focus{outline:1px solid color-mix(in srgb, var(--prog-ink) 70%, transparent); outline-offset:0}
+.prog__pick option{color:var(--text-primary); background:var(--card-solid)}
 .prog__num{
   flex:0 0 auto;
-  width:44px; height:24px; padding:0 4px;
+  width:40px; height:28px; padding:0 3px;
   border:0; border-radius:6px;
   corner-shape:superellipse(1.1);
-  background:color-mix(in srgb, var(--bk) 14%, transparent);
-  color:var(--text-primary);
+  background:color-mix(in srgb, var(--prog-ink) 24%, transparent);
+  color:var(--prog-ink);
   font-family:inherit; font-weight:var(--fw); font-size:var(--fs-12);
   text-align:center;
   cursor:pointer;
 }
-.prog__num:focus{outline:1px solid var(--bk); outline-offset:0}
+.prog__num:focus{outline:1px solid color-mix(in srgb, var(--prog-ink) 70%, transparent); outline-offset:0}
 .prog__num::-webkit-outer-spin-button,
 .prog__num::-webkit-inner-spin-button{-webkit-appearance:none; margin:0}
 .prog__unit{
   flex:0 0 auto;
   font-size:var(--fs-12); line-height:1;
-  color:var(--text-reduced);
+  color:color-mix(in srgb, var(--prog-ink) 78%, transparent);
 }
 .prog__del{
   flex:0 0 auto;
-  width:20px; height:20px; padding:0;
+  width:24px; height:24px; padding:0;
+  margin-left:auto;
   border:0; border-radius:999px;
   display:grid; place-items:center;
-  background:transparent; color:var(--text-muted);
+  background:transparent; color:color-mix(in srgb, var(--prog-ink) 62%, transparent);
   cursor:pointer;
   transition:color .12s linear, background-color .12s linear;
 }
-.prog__del svg{width:11px; height:11px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round}
-.prog__del:hover{background:color-mix(in srgb, var(--warning) 14%, transparent); color:var(--warning)}
+.prog__del svg{width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round}
+.prog__del:hover{background:color-mix(in srgb, #000 22%, transparent); color:var(--prog-ink)}
 
-/* 循环肚子：左边一道竖线，往里收 10 —— 套一层看得出，套两层也还读得清 */
+/* 循环肚子：C 形的那一段。左侧留一条与块同色的脊柱，右边内缩，
+   套一层看得到「在线里」，套两层也还读得清（最多两层） */
 .prog__body{
-  display:flex; flex-direction:column; gap:6px;
-  margin:6px 0 0 12px; padding-left:10px;
-  border-left:1px dashed color-mix(in srgb, var(--theme-dark) 45%, transparent);
-}
-.prog__void{
-  padding:2px 0 2px 2px;
-  font-size:var(--fs-12); color:var(--text-muted);
-}
-
-/* 落点：一根主题色短线加一个圆头，插在「下一块要进来的位置」 */
-.prog__caret{
   position:relative;
-  height:2px; margin:0 6px 0 14px;
-  border-radius:2px;
-  corner-shape:superellipse(1.1);
-  background:var(--theme-dark);
+  display:flex; flex-direction:column; gap:0;
+  min-height:16px;
+  padding:4px 0 4px 16px;
 }
-.prog__caret::before{
-  content:''; position:absolute; left:-7px; top:-3px;
-  width:8px; height:8px; border-radius:999px;
-  background:var(--theme-dark);
+.prog__body::before{
+  content:''; position:absolute; left:0; top:0; bottom:0;
+  width:8px;
+  background:var(--prog-repeat);
 }
-.prog__empty{
-  margin:0; padding:2px 0 2px 2px;
-  font-size:var(--fs-12); color:var(--text-muted);
-}
-
-/* 落点出口：虚线一行，点在它身上就把落点交回最外层末尾。
-   is-on 表示「现在落点就在末尾」，这时这行只是一块状态提示，点它不动 */
-.prog__tail{
+/* 空隙：块与块之间那 8px 的缝，也是列表首尾的插入位。
+   视觉高度 8px，可点范围用 ::before 上下各借 2px 凑到 12px。
+   平时不画线，指上去浮出一条半透明的；当前落点那一格常亮，左端带一枚圆头 */
+.prog__gap{
   appearance:none; -webkit-appearance:none;
-  width:100%; height:28px;
-  border:1px dashed color-mix(in srgb, var(--text-muted) 55%, transparent);
-  border-radius:10px;
-  corner-shape:superellipse(1.1);
+  display:block; position:relative;
+  width:50%; height:8px; padding:0; margin:0;
+  border:0; border-radius:999px;
   background:transparent; color:var(--text-muted);
   font-family:inherit; font-weight:var(--fw); font-size:var(--fs-12); letter-spacing:.2px;
   cursor:pointer;
-  transition:color .12s linear, border-color .12s linear;
 }
-.prog__tail:hover{color:var(--text-secondary); border-color:color-mix(in srgb, var(--theme-dark) 60%, transparent)}
-.prog__tail.is-on{
-  border-color:color-mix(in srgb, var(--theme-dark) 45%, transparent);
-  color:var(--text-secondary);
+.prog__gap::before{
+  content:''; position:absolute; left:0; right:0; top:-2px; bottom:-2px;
+  border-radius:999px;
+  background:transparent;
+}
+.prog__gap::after{
+  content:''; position:absolute; left:0; right:0; top:50%;
+  height:1px; margin-top:-.5px; border-radius:1px;
+  background:var(--prog-motion);
+  opacity:0;
+  transition:opacity .12s linear;
+}
+.prog__gap:hover::after{opacity:.5}
+.prog__gap:focus-visible{outline:2px solid var(--prog-motion); outline-offset:1px}
+/* 落点只留一条实线，不再在左端画圆头 */
+.prog__gap.is-slot::after{opacity:1}
+.prog__body .prog__gap{width:100%}
+/* C 形底边：把循环收口，也让后面的积木知道「这一块到这儿结束」 */
+.prog__cap{
+  position:relative;
+  height:16px;
+  background:var(--prog-repeat);
+  border-radius:0 0 8px 8px;
+  corner-shape:superellipse(1.1);
 }
 
-/* 调色板：四枚胶囊竖成一列。点一下就把那块积木接到选中位置后面 */
-.prog__palette{grid-area:palette; display:grid; grid-template-columns:minmax(0,1fr); gap:6px}
+/* 调色板：四枚积木样张横排一行。按住拖进上面的栈里，点一下仍旧追加 */
+.prog__palette{grid-area:palette; display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:6px}
 .prog__add{
-  --bk:var(--series-green-light);
+  --bk:var(--prog-motion);
   appearance:none; -webkit-appearance:none;
-  display:flex; align-items:center; justify-content:center; gap:4px;
-  height:30px; padding:0 8px;
-  border:0; border-radius:999px;
-  background:var(--card); color:var(--text-reduced);
+  display:flex; align-items:center; justify-content:center; gap:5px;
+  height:32px; padding:0 6px;
+  min-width:0;
+  border:0; border-radius:8px;
+  corner-shape:superellipse(1.1);
+  background:color-mix(in srgb, var(--bk) 16%, var(--card));
+  color:color-mix(in srgb, var(--bk) 76%, var(--text-primary));
   font-family:inherit; font-weight:var(--fw); font-size:var(--fs-12); letter-spacing:.2px;
-  cursor:pointer;
+  cursor:grab;
   transition:background-color .12s linear, color .12s linear;
 }
 .prog__add svg{
   width:12px; height:12px; flex:0 0 auto;
   fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round;
 }
-.prog__add[data-kind="mood"]{--bk:var(--series-blue-light)}
-.prog__add[data-kind="wait"]{--bk:var(--series-pink-light)}
-.prog__add[data-kind="repeat"]{--bk:var(--theme-dark)}
-.prog__add:hover{background:var(--bk); color:var(--text-invert)}
+/* 横排之后每枚只有 110 上下，字再长就吃掉图标：留一行、按格宽裁 */
+.prog__add span{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.prog__add[data-kind="mood"]{--bk:var(--prog-mood)}
+.prog__add[data-kind="wait"]{--bk:var(--prog-wait)}
+.prog__add[data-kind="repeat"]{--bk:var(--prog-repeat)}
+.prog__add:hover{background:var(--bk); color:var(--prog-ink)}
+.prog__add:active{cursor:grabbing}
 .prog__add:focus-visible{outline:2px solid var(--bk); outline-offset:2px}
+
+/* ── 拖拽三件套：跟手的幽灵块、落点线、垃圾桶 ───────────── */
+
+/* 幽灵块：跟着指针走的那一枚，稍微歪一点，看得出「这是手上的东西」 */
+.prog__ghost{
+  --bk:var(--prog-motion);
+  position:fixed; z-index:9999; left:0; top:0;
+  max-width:280px; padding:5px 12px;
+  border-radius:8px;
+  corner-shape:superellipse(1.1);
+  background:var(--bk);
+  color:var(--prog-ink);
+  font-family:inherit; font-weight:var(--fw); font-size:var(--fs-12); letter-spacing:.2px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  pointer-events:none;
+  transform:rotate(-1.4deg);
+  box-shadow:0 6px 18px rgba(var(--shadow), calc(.26 * var(--sh-k)));
+  opacity:.94;
+}
+.prog__ghost[data-kind="mood"]{--bk:var(--prog-mood)}
+.prog__ghost[data-kind="wait"]{--bk:var(--prog-wait)}
+.prog__ghost[data-kind="repeat"]{--bk:var(--prog-repeat)}
+
+/* 落点线：横在插进去的位置上，颜色跟着手上的积木类型走 */
+.prog__slot{
+  position:absolute; left:0; top:0;
+  height:3px; width:0;
+  border-radius:999px;
+  background:var(--prog-motion);
+  opacity:0; pointer-events:none;
+  transition:opacity .08s linear;
+}
+.prog__slot::before{
+  /* 栈现在是滚动区（横向裁切），圆头挂在 -5 会被裁掉半个，改到从 0 起 */
+  content:''; position:absolute; left:0; top:-3px;
+  width:9px; height:9px; border-radius:999px;
+  background:inherit;
+}
+.prog__slot.is-on{opacity:1}
+.prog__slot[data-kind="mood"]{background:var(--prog-mood)}
+.prog__slot[data-kind="wait"]{background:var(--prog-wait)}
+.prog__slot[data-kind="repeat"]{background:var(--prog-repeat)}
+
+/* 垃圾桶：只在拖拽时现身，指针压上去才变警示色 */
+.prog__trash{
+  display:none; align-items:center; justify-content:center; gap:6px;
+  height:30px; margin-top:2px;
+  border:1px dashed color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius:10px;
+  corner-shape:superellipse(1.1);
+  color:color-mix(in srgb, var(--warning) 80%, var(--text-primary));
+  font-size:var(--fs-12); letter-spacing:.2px;
+}
+.prog__trash svg{
+  width:14px; height:14px;
+  fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
+}
+.prog.is-dragging .prog__trash{display:flex}
+.prog__trash.is-hot{
+  border-style:solid;
+  background:color-mix(in srgb, var(--warning) 16%, transparent);
+  color:var(--warning);
+}
 
 /* 底下那行统计：块数 + 预计时长；报错时同一行变成警示色 */
 .prog__meta{
@@ -2230,15 +2416,14 @@ body:has(.modal[aria-hidden="false"]) .stage-chat{visibility:hidden}
   transition:color .12s linear;
 }
 .prog__meta.is-warn{color:var(--warning)}
+/* 空列表时这一行不再放提示语，留空也别占出一行的高度 */
+.prog__meta:empty{display:none}
 
 /* 简介留空时那一行不留空位：自定义卡允许只填名字 */
 .sc__intro:empty{display:none}
 
-/* 深色下系列色当字色偏沉，往亮字方向提一档；帽子与选中的描边不动 */
-:root[data-theme="dark"] .prog__tag,
-:root[data-theme="dark"] .prog__b[data-kind="repeat"] .prog__tag{
-  color:color-mix(in srgb, var(--bk) 62%, var(--text-primary));
-}
+/* 反白标签在深浅两套主题下同一套颜色，这里不再按主题另调 —— 
+   实底块上的白字只在块本身变亮时才需要改，块色由 --prog-* 统一管 */
 
 /* 编辑页按类型换下半页：Action 给积木栈，Dialog 只留一句提问 */
 .edit[data-edit-kind="dialog"] [data-edit-program]{display:none}
@@ -2309,11 +2494,11 @@ body:has(.modal[aria-hidden="false"]) .stage-chat{visibility:hidden}
   .prog{grid-template-columns:minmax(0,1fr); grid-template-areas:"stack" "palette" "meta"}
   .prog__palette{grid-template-columns:repeat(2, minmax(0,1fr))}
 }
-/* 动作块右端那枚时长：13 号、次级色，和等待/循环的「秒」「次」同一档，
+/* 动作块右端那枚时长：12 号、反白七成，和等待/循环的「秒」「次」同一档，
    只是多带一位小数 —— 动作时长本来就不是整数 */
 .prog__dur{
   flex:0 0 auto;
   font-size:var(--fs-12); line-height:1;
-  color:var(--text-muted);
+  color:color-mix(in srgb, var(--prog-ink) 72%, transparent);
   font-variant-numeric:tabular-nums;
 }
