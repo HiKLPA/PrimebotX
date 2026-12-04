@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="css/chat.css?v=148">
   <!-- 旧的 Q1 管理联调浮层样式已随硬件连接一并移除 -->
   <link rel="stylesheet" href="css/robot.css?v=4">
-<link rel="stylesheet" href="css/viewtool.css?v=37">
+<link rel="stylesheet" href="css/viewtool.css?v=38">
 <link rel="stylesheet" href="css/auth.css?v=27">
 <link rel="stylesheet" href="css/mobile.css?v=4">
 </head>
@@ -78,6 +78,11 @@
           <path d="M3 3v5h5"/>
         </svg>
       </button>
+    </div>
+
+    <!-- 仿真入口：从视角托盘里单独拎出来，落在账号胶囊左侧。
+         自带一条 .group 托盘，与视角托盘、账号胶囊同一套底色与磁吸 -->
+    <div class="group group--sim" role="group" aria-label="仿真入口">
       <a class="pose-reset-trigger sim-entry-trigger" href="Simulation.html"
          aria-label="打开 Q1 官方模型验收页">
         <svg viewBox="0 0 24 24" aria-hidden="true">

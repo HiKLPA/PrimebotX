@@ -202,6 +202,10 @@
   stroke-linejoin:round;
 }
 .pose-reset-trigger:focus-visible{outline:2px solid var(--theme-dark); outline-offset:3px}
+/* 仿真入口：从视角托盘里单独拎出来，自己占一条托盘，落在账号胶囊左侧。
+   托盘里只有这一枚 40 的钮，padding 4 之后正好 48 见方 —— 圆角 999 收到圆，
+   与旁边的账号胶囊、左边的视角托盘同一套底色和磁吸 */
+.group--sim{justify-content:center}
 .sim-entry-trigger{text-decoration:none}
 
 /* 填色统一走圆钮共用的一层：底色不是淡入，是从圆心涨满整个圆，
@@ -256,7 +260,8 @@
 .robofx.vc-dragging-joint{cursor:grabbing}
 
 @media (max-width:640px){
-  .group--view{display:none}
+  .group--view,
+  .group--sim{display:none}
 }
 
 @media (prefers-reduced-motion:reduce){
